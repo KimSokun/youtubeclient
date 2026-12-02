@@ -249,6 +249,18 @@ export const TITLEBAR_CSS = `
     color: rgba(255, 255, 255, 0.94);
     flex-shrink: 0;
   }
+  .ptb-dev {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.48);
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+  }
+  @media (max-width: 980px) {
+    .ptb-dev {
+      display: none;
+    }
+  }
   .ptb-eq {
     display: none;
     align-items: flex-end;
@@ -465,7 +477,13 @@ export function createNativeTitlebar(
 
   const brand = document.createElement("span");
   brand.className = "ptb-brand";
-  brand.textContent = "PulseYTM";
+  brand.textContent = "K2YouTube Music";
+  brand.title = "K2YouTube Music — Developed by Kun";
+
+  const devCredit = document.createElement("span");
+  devCredit.className = "ptb-dev";
+  devCredit.textContent = "by Kun";
+  devCredit.title = "Developed by Kun";
 
   const eqIndicator = document.createElement("span");
   eqIndicator.className = "ptb-eq";
@@ -480,7 +498,7 @@ export function createNativeTitlebar(
   trackLabel.className = "ptb-track";
   trackLabel.textContent = "YouTube Music";
 
-  dragArea.append(logo, brand, eqIndicator, trackLabel);
+  dragArea.append(logo, brand, devCredit, eqIndicator, trackLabel);
 
   const right = document.createElement("div");
   right.className = "ptb-right";

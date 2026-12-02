@@ -116,7 +116,7 @@ impl LyricsProvider for LrcLibProvider {
 
                 let resp = client
                     .get("https://lrclib.net/api/get")
-                    .header("User-Agent", "PulseYTM/0.1.0 (https://music.youtube.com)")
+                    .header("User-Agent", "K2YouTubeMusic/0.2.0 (https://music.youtube.com)")
                     .query(&exact_params)
                     .timeout(std::time::Duration::from_secs(8))
                     .send()
@@ -176,7 +176,7 @@ async fn search_lrclib(
 ) -> AppResult<Vec<LrcLibResponse>> {
     let resp = client
         .get("https://lrclib.net/api/search")
-        .header("User-Agent", "PulseYTM/0.1.0 (https://music.youtube.com)")
+        .header("User-Agent", "K2YouTubeMusic/0.2.0 (https://music.youtube.com)")
         .query(&[("q", q)])
         .timeout(std::time::Duration::from_secs(8))
         .send()

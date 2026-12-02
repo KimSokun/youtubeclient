@@ -45,7 +45,7 @@ pub fn create_native_shell(app: &AppHandle, config: &AppConfig) -> AppResult<Win
     let height = win_cfg.map(|c| c.height).unwrap_or(780.0);
     let min_width = win_cfg.and_then(|c| c.min_width).unwrap_or(640.0);
     let min_height = win_cfg.and_then(|c| c.min_height).unwrap_or(480.0);
-    let title = win_cfg.map(|c| c.title.as_str()).unwrap_or("PulseYTM");
+    let title = win_cfg.map(|c| c.title.as_str()).unwrap_or("K2YouTube Music");
 
     let window = WindowBuilder::new(app, MAIN_WINDOW_LABEL)
         .title(title)

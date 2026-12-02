@@ -1,13 +1,13 @@
 [package]
-name = "pulse_ytm"
-version = "0.1.0"
-description = "Ultra-lightweight YouTube Music desktop client for Windows"
-authors = ["PulseYTM Contributors"]
+name = "k2youtube_music"
+version = "0.2.0"
+description = "K2YouTube Music — Ultra-lightweight YouTube Music desktop client for Windows (Developed by Kun)"
+authors = ["Kun"]
 edition = "2024"
 rust-version = "1.92"
 
 [lib]
-name = "pulse_ytm_lib"
+name = "k2youtube_music_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]

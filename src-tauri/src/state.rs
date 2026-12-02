@@ -87,7 +87,7 @@ impl AppState {
         translation_service: Arc<TranslationService>,
     ) -> AppResult<Self> {
         let http_client = reqwest::Client::builder()
-            .user_agent("PulseYTM/0.1.0")
+            .user_agent("K2YouTubeMusic/0.2.0")
             .build()?;
 
         Ok(Self {

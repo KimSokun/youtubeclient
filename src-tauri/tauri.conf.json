@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "PulseYTM",
-  "version": "0.1.0",
+  "productName": "K2YouTube Music",
+  "version": "0.2.0",
   "identifier": "com.pulseytm.client",
   "build": {
     "beforeDevCommand": "npm run build",
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "PulseYTM",
+        "title": "K2YouTube Music",
         "url": "https://music.youtube.com",
         "width": 1200,
         "height": 780,
@@ -35,6 +35,9 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "Kun",
+    "copyright": "Developed by Kun",
+    "shortDescription": "K2YouTube Music — Developed by Kun",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -56,7 +56,7 @@ pub fn init_windows_smtc(app: &AppHandle, window: &Window) -> AppResult<()> {
     };
 
     let config = PlatformConfig {
-        display_name: "PulseYTM",
+        display_name: "K2YouTube Music",
         dbus_name: "com.pulseytm.client",
         hwnd: Some(hwnd_ptr),
     };

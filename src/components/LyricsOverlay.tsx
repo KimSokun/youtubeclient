@@ -1322,6 +1322,9 @@ export function LyricsOverlay({
                   Synced lyrics and real-time translations will appear here
                   automatically.
                 </p>
+                <p className="mt-4 text-[11px] tracking-wide text-white/38">
+                  K2YouTube Music • Developed by Kun
+                </p>
               </div>
             ) : loading ? (
               <div className="flex h-full flex-col items-center justify-center text-center">

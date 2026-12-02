@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    pulse_ytm_lib::run();
+    k2youtube_music_lib::run();
 }

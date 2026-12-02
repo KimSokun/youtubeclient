@@ -158,7 +158,7 @@ export function DeviceConnectModal({
                   <strong className="text-zinc-200">
                     Settings → Link with TV code
                   </strong>
-                  , then pair directly inside PulseYTM.
+                  , then pair directly inside K2YouTube Music.
                 </p>
                 <button
                   type="button"
@@ -170,6 +170,9 @@ export function DeviceConnectModal({
                 </button>
               </div>
             </div>
+          </div>
+          <div className="pt-1 text-center text-[11px] text-white/40">
+            K2YouTube Music • Developed by Kun
           </div>
         </div>
       </div>

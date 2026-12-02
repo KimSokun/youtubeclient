@@ -2044,6 +2044,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "k2youtube_music"
+version = "0.2.0"
+dependencies = [
+ "image",
+ "raw-window-handle",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "souvlaki",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-single-instance",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "webview2-com",
+ "window-vibrancy",
+ "windows",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2892,29 +2915,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "pulse_ytm"
-version = "0.1.0"
-dependencies = [
- "image",
- "raw-window-handle",
- "reqwest",
- "serde",
- "serde_json",
- "souvlaki",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-single-instance",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "webview2-com",
- "window-vibrancy",
- "windows",
 ]
 
 [[package]]

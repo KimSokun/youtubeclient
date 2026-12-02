@@ -558,9 +558,17 @@ export function SettingsModal({
             })}
           </nav>
 
-          <div className="pt-3 border-t border-white/[0.08] px-2 flex items-center justify-between text-[11px] text-white/45">
-            <span>PulseYTM v0.1.0</span>
-            <span>Esc to close</span>
+          <div className="pt-3 border-t border-white/[0.08] px-2 space-y-1">
+            <div className="flex items-center justify-between text-xs font-semibold text-white/85">
+              <span>K2YouTube Music</span>
+              <span className="text-[11px] font-normal text-white/45">
+                v0.2.0
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-white/55">
+              <span>Developed by Kun</span>
+              <span className="text-white/40">Esc</span>
+            </div>
           </div>
         </aside>
 
@@ -590,7 +598,7 @@ export function SettingsModal({
               <div className="space-y-3">
                 <ToggleRow
                   title="Launch on Windows startup"
-                  description="Automatically start PulseYTM when you sign into Windows."
+                  description="Automatically start K2YouTube Music when you sign into Windows."
                   checked={config.general.launch_on_startup}
                   onChange={(value) =>
                     onConfigChange({
@@ -1483,9 +1491,25 @@ export function SettingsModal({
               </div>
             )}
 
-            {/* TAB 5: ACCOUNTS & DATA */}
+            {/* TAB 5: ACCOUNTS, STORAGE & ABOUT */}
             {activeTab === "accounts" && (
               <div className="space-y-4">
+                <div className="rounded-xl border border-white/12 bg-white/[0.06] p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      K2YouTube Music{" "}
+                      <span className="ml-1.5 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-white/80">
+                        v0.2.0
+                      </span>
+                    </div>
+                    <p className="text-xs text-white/65 mt-1">
+                      Developed by <strong className="text-white">Kun</strong> •
+                      Ultra-lightweight native YouTube Music client for Windows
+                      (Tauri v2 + Rust + WebView2).
+                    </p>
+                  </div>
+                </div>
+
                 <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4 flex items-start gap-3">
                   <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
                   <div>

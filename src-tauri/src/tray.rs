@@ -19,7 +19,7 @@ pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {
     let play_pause = MenuItem::with_id(app, MENU_PLAY_PAUSE, "Play / Pause", true, None::<&str>)?;
     let next = MenuItem::with_id(app, MENU_NEXT, "Next Track", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, MENU_PREV, "Previous Track", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, MENU_QUIT, "Quit PulseYTM", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, "Quit K2YouTube Music", true, None::<&str>)?;
 
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -36,7 +36,7 @@ pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip("PulseYTM — YouTube Music")
+        .tooltip("K2YouTube Music — Developed by Kun")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
