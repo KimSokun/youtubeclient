@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+:host {
+  --bg-primary: rgba(18, 16, 24, 0.86);
+  --accent-color: #f43f5e;
+  font-family: "Segoe UI Variable", "Segoe UI", "Leelawadee UI", "Khmer OS System", "Noto Sans Khmer", system-ui, -apple-system, sans-serif;
+  color: #f4f4f5;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+@keyframes pulse-ambient-drift {
+  0% {
+    transform: scale(1.18) translate3d(-2%, -2%, 0) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.28) translate3d(3%, 2%, 0) rotate(4deg);
+  }
+  100% {
+    transform: scale(1.18) translate3d(-2%, -2%, 0) rotate(0deg);
+  }
+}
+
+@keyframes pulse-note-breathe {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes pulse-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse-3d-float {
+  0%, 100% {
+    transform: perspective(900px) rotateY(-6deg) rotateX(3deg) translateY(0px);
+  }
+  50% {
+    transform: perspective(900px) rotateY(6deg) rotateX(-2deg) translateY(-7px);
+  }
+}
+
+@keyframes pulse-beat-aura {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.07);
+    opacity: 0.92;
+  }
+}
+
+.pulse-ambient-bg {
+  animation: pulse-ambient-drift 28s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pulse-note-breathe {
+  animation: pulse-note-breathe 2.4s ease-in-out infinite;
+}
+
+.pulse-vinyl-spin {
+  animation: pulse-vinyl-spin 16s linear infinite;
+  will-change: transform;
+}
+
+.pulse-3d-float {
+  animation: pulse-3d-float 7.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pulse-beat-aura {
+  animation: pulse-beat-aura 1.45s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.pulse-lyric-line {
+  filter: blur(var(--pulse-line-blur, 0px));
+}
+
+.pulse-lyric-line:hover {
+  filter: none !important;
+}
+
+.pulse-lyrics-scroll {
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 88%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 88%,
+    transparent 100%
+  );
+}
+
+.pulse-lyrics-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.pulse-settings-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.pulse-settings-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.pulse-settings-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}

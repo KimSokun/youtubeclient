@@ -1,0 +1,251 @@
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::config::AppConfig;
+use crate::error::{AppError, AppResult};
+use crate::lyrics::{LyricsDocument, LyricsQuery};
+use crate::media_keys::{register_global_shortcuts, sync_smtc_snapshot};
+use crate::shell::{
+    MAIN_WINDOW_LABEL, TITLEBAR_WEBVIEW_LABEL, YTM_WEBVIEW_LABEL, apply_overlay_panel,
+    apply_vibrancy_mode, clear_ytm_cache, dispatch_playback_action, navigate_ytm,
+    set_webview_low_memory_mode,
+};
+use crate::state::{AppState, OverlayPanel, PlaybackAction, PlaybackSnapshot};
+use crate::theme::{ThemePalette, extract_palette_from_url};
+
+#[derive(Debug, Serialize)]
+pub struct AccountInfo {
+    pub config_dir: String,
+    pub data_dir: String,
+    pub autostart_enabled: bool,
+}
+
+#[tauri::command]
+pub fn window_minimize(app: AppHandle) -> AppResult<()> {
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| AppError::Shell("Main window not found".to_string()))?;
+    if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
+        set_webview_low_memory_mode(&ytm, true);
+    }
+    window.minimize()?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn window_toggle_maximize(app: AppHandle) -> AppResult<bool> {
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| AppError::Shell("Main window not found".to_string()))?;
+
+    let is_max = window.is_maximized()?;
+    if is_max {
+        window.unmaximize()?;
+        Ok(false)
+    } else {
+        window.maximize()?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+pub fn window_is_maximized(app: AppHandle) -> AppResult<bool> {
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| AppError::Shell("Main window not found".to_string()))?;
+    Ok(window.is_maximized()?)
+}
+
+#[tauri::command]
+pub fn window_close(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let window = app
+        .get_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| AppError::Shell("Main window not found".to_string()))?;
+
+    if state.close_to_tray_enabled() {
+        if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
+            set_webview_low_memory_mode(&ytm, true);
+        }
+        window.hide()?;
+    } else {
+        app.exit(0);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ytm_navigate(app: AppHandle, direction: String) -> AppResult<()> {
+    navigate_ytm(&app, &direction)
+}
+
+#[tauri::command]
+pub fn set_overlay_panel(app: AppHandle, panel: OverlayPanel) -> AppResult<()> {
+    apply_overlay_panel(&app, panel)
+}
+
+#[tauri::command]
+pub fn get_config(state: State<'_, AppState>) -> AppResult<AppConfig> {
+    state.config_snapshot()
+}
+
+#[tauri::command]
+pub fn save_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: AppConfig,
+) -> AppResult<AppConfig> {
+    let saved = state.update_config(config)?;
+
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL)
+        && let Err(err) = apply_vibrancy_mode(&window, saved.appearance.vibrancy_effect)
+    {
+        eprintln!("[PulseYTM] Vibrancy update warning: {err}");
+    }
+
+    let autolaunch = app.autolaunch();
+    let autostart_res = if saved.general.launch_on_startup {
+        autolaunch.enable()
+    } else {
+        autolaunch.disable()
+    };
+    if let Err(err) = autostart_res {
+        eprintln!("[PulseYTM] Autostart toggle warning: {err}");
+    }
+
+    register_global_shortcuts(&app, &saved.shortcuts)?;
+
+    let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "config:updated", &saved);
+    let _ = app.emit_to(YTM_WEBVIEW_LABEL, "config:updated", &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn get_account_info(app: AppHandle) -> AppResult<AccountInfo> {
+    let config_dir = app
+        .path()
+        .app_config_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "%APPDATA%\\com.pulseytm.client".to_string());
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "%LOCALAPPDATA%\\com.pulseytm.client".to_string());
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+
+    Ok(AccountInfo {
+        config_dir,
+        data_dir,
+        autostart_enabled,
+    })
+}
+
+#[tauri::command]
+pub fn clear_browsing_cache(app: AppHandle) -> AppResult<()> {
+    clear_ytm_cache(&app)
+}
+
+#[tauri::command]
+pub fn control_playback(app: AppHandle, command: PlaybackAction) -> AppResult<()> {
+    dispatch_playback_action(&app, command)
+}
+
+#[tauri::command]
+pub fn get_playback_snapshot(state: State<'_, AppState>) -> PlaybackSnapshot {
+    state.playback_snapshot()
+}
+
+#[tauri::command]
+pub fn report_playback_snapshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    snapshot: PlaybackSnapshot,
+) -> AppResult<()> {
+    let new_cover_url = state.update_playback(snapshot.clone())?;
+    let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "playback:state", &snapshot);
+
+    if let Err(err) = sync_smtc_snapshot(&app, &snapshot) {
+        eprintln!("[PulseYTM] SMTC sync warning: {err}");
+    }
+
+    if let Some(cover_url) = new_cover_url {
+        let client = state.http_client();
+        let cache = state.palette_cache();
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            match extract_palette_from_url(&client, &cache, &cover_url).await {
+                Ok(palette) => {
+                    if let Some(st) = app_handle.try_state::<AppState>() {
+                        let _ = st.set_palette(palette.clone());
+                    }
+                    let _ = app_handle.emit_to(TITLEBAR_WEBVIEW_LABEL, "theme:palette", &palette);
+                    let _ = app_handle.emit_to(YTM_WEBVIEW_LABEL, "theme:palette", &palette);
+                }
+                Err(err) => {
+                    eprintln!("[PulseYTM] Album art palette extraction warning: {err}");
+                }
+            }
+        });
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_theme_palette(state: State<'_, AppState>) -> ThemePalette {
+    state.palette_snapshot()
+}
+
+#[tauri::command]
+pub fn save_custom_background(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    image_source: String,
+) -> AppResult<()> {
+    state.config_store().save_custom_background(&image_source)?;
+    let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", &image_source);
+    let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "theme:custom_bg", &image_source);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_custom_background(state: State<'_, AppState>) -> Option<String> {
+    state.config_store().load_custom_background()
+}
+
+#[tauri::command]
+pub fn clear_custom_background(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    state.config_store().clear_custom_background()?;
+    let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", Option::<String>::None);
+    let _ = app.emit_to(
+        TITLEBAR_WEBVIEW_LABEL,
+        "theme:custom_bg",
+        Option::<String>::None,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn fetch_lyrics(
+    state: State<'_, AppState>,
+    query: LyricsQuery,
+) -> AppResult<Option<LyricsDocument>> {
+    let client = state.http_client();
+    let service = state.lyrics_service();
+    service.fetch_or_cached(&client, &query).await
+}
+
+#[tauri::command]
+pub async fn translate_lyrics(
+    state: State<'_, AppState>,
+    track_key: String,
+    target_lang: String,
+    lines: Vec<String>,
+) -> AppResult<Vec<String>> {
+    let client = state.http_client();
+    let service = state.translation_service();
+    service
+        .translate_lines(&client, &track_key, &target_lang, &lines)
+        .await
+}

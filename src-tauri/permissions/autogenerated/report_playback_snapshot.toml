@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-report-playback-snapshot"
+description = "Enables the report_playback_snapshot command without any pre-configured scope."
+commands.allow = ["report_playback_snapshot"]
+
+[[permission]]
+identifier = "deny-report-playback-snapshot"
+description = "Denies the report_playback_snapshot command without any pre-configured scope."
+commands.deny = ["report_playback_snapshot"]

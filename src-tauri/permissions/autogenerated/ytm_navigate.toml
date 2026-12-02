@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ytm-navigate"
+description = "Enables the ytm_navigate command without any pre-configured scope."
+commands.allow = ["ytm_navigate"]
+
+[[permission]]
+identifier = "deny-ytm-navigate"
+description = "Denies the ytm_navigate command without any pre-configured scope."
+commands.deny = ["ytm_navigate"]

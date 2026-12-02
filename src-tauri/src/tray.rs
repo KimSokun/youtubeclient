@@ -1,0 +1,85 @@
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::AppHandle;
+
+use crate::error::{AppError, AppResult};
+use crate::shell::{dispatch_playback_action, show_and_focus_main_window, toggle_main_window_visibility};
+use crate::state::PlaybackAction;
+
+const TRAY_ID: &str = "pulse-ytm-tray";
+const MENU_SHOW_HIDE: &str = "tray_show_hide";
+const MENU_PLAY_PAUSE: &str = "tray_play_pause";
+const MENU_NEXT: &str = "tray_next";
+const MENU_PREV: &str = "tray_prev";
+const MENU_QUIT: &str = "tray_quit";
+
+/// Initializes the Windows system tray icon and playback context menu.
+pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {
+    let show_hide = MenuItem::with_id(app, MENU_SHOW_HIDE, "Show / Hide", true, None::<&str>)?;
+    let play_pause = MenuItem::with_id(app, MENU_PLAY_PAUSE, "Play / Pause", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, MENU_NEXT, "Next Track", true, None::<&str>)?;
+    let prev = MenuItem::with_id(app, MENU_PREV, "Previous Track", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, "Quit PulseYTM", true, None::<&str>)?;
+
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[&show_hide, &sep1, &play_pause, &prev, &next, &sep2, &quit],
+    )?;
+
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .ok_or_else(|| AppError::Shell("Default window icon missing from bundle".to_string()))?;
+
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .tooltip("PulseYTM — YouTube Music")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Err(err) = toggle_main_window_visibility(app) {
+                    eprintln!("[PulseYTM] Tray click error: {err}");
+                }
+            } else if let TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Err(err) = show_and_focus_main_window(app) {
+                    eprintln!("[PulseYTM] Tray double-click error: {err}");
+                }
+            }
+        })
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            let result = match id {
+                MENU_SHOW_HIDE => toggle_main_window_visibility(app),
+                MENU_PLAY_PAUSE => dispatch_playback_action(app, PlaybackAction::PlayPause),
+                MENU_NEXT => dispatch_playback_action(app, PlaybackAction::Next),
+                MENU_PREV => dispatch_playback_action(app, PlaybackAction::Previous),
+                MENU_QUIT => {
+                    app.exit(0);
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+
+            if let Err(err) = result {
+                eprintln!("[PulseYTM] Tray menu action '{id}' failed: {err}");
+            }
+        })
+        .build(app)?;
+
+    Ok(())
+}

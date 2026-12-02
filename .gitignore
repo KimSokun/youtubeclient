@@ -1,0 +1,30 @@
+# User & global gitignore conventions
+.env*
+.user.ini
+__pycache__/
+venv/
+node_modules/
+*.zip
+*.tar.gz
+*.bak
+*.log
+logs/
+*.bat
+*.cmd
+*.md
+
+# Frontend & Vite build outputs
+dist/
+dist-ssr/
+*.local
+
+# Rust & Tauri build outputs
+src-tauri/target/
+src-tauri/gen/
+*.pdb
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

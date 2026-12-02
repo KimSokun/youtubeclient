@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-browsing-cache"
+description = "Enables the clear_browsing_cache command without any pre-configured scope."
+commands.allow = ["clear_browsing_cache"]
+
+[[permission]]
+identifier = "deny-clear-browsing-cache"
+description = "Denies the clear_browsing_cache command without any pre-configured scope."
+commands.deny = ["clear_browsing_cache"]
