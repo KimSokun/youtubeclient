@@ -31,6 +31,7 @@ function hashSeed(input: string): number {
  */
 export class PlayerBarVisualizer {
   private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
   private rafId = 0;
   private levels = new Float32Array(72);
   private appearance: AppearanceSettings | null = null;
@@ -38,6 +39,17 @@ export class PlayerBarVisualizer {
   private playback: PlaybackSnapshot | null = null;
   private activePanel: OverlayPanel = "none";
   private getLivePositionMs: () => number;
+
+  // Cached layout/paint state to avoid 60 FPS forced reflows & allocations
+  private listenersAttached = false;
+  private cachedBarHeight = 72;
+  private cachedWidth = 1;
+  private cachedDpr = 1;
+  private cachedAccentHex = "";
+  private cachedAccentRgb: [number, number, number] = [244, 63, 94];
+  private cachedBarGrad: CanvasGradient | null = null;
+  private cachedSeedKey = "";
+  private cachedSeed = 0;
 
   constructor(getLivePositionMs: () => number) {
     this.getLivePositionMs = getLivePositionMs;
@@ -55,6 +67,18 @@ export class PlayerBarVisualizer {
     this.playback = playback;
     this.activePanel = activePanel;
 
+    if (palette.accent_color !== this.cachedAccentHex) {
+      this.cachedAccentHex = palette.accent_color;
+      this.cachedAccentRgb = hexToRgb(palette.accent_color);
+      this.cachedBarGrad = null;
+    }
+
+    const seedKey = `${playback.title}::${playback.artist}`;
+    if (seedKey !== this.cachedSeedKey) {
+      this.cachedSeedKey = seedKey;
+      this.cachedSeed = hashSeed(seedKey);
+    }
+
     const shouldShow =
       appearance.player_bar_visualizer &&
       appearance.visualizer_style !== "none" &&
@@ -67,54 +91,22 @@ export class PlayerBarVisualizer {
     }
 
     this.ensureCanvas();
-    if (!this.rafId) {
+    this.scheduleIfVisible();
+  }
+
+  private scheduleIfVisible(): void {
+    if (!this.rafId && !document.hidden && this.activePanel === "none") {
       this.rafId = window.requestAnimationFrame(this.renderLoop);
     }
   }
 
-  private ensureCanvas(): void {
-    if (this.canvas && this.canvas.isConnected) return;
-    let el = document.getElementById(PLAYER_VIS_ID) as HTMLCanvasElement | null;
-    if (!el) {
-      el = document.createElement("canvas");
-      el.id = PLAYER_VIS_ID;
-      el.style.position = "fixed";
-      el.style.left = "0";
-      el.style.right = "0";
-      el.style.bottom = "72px";
-      el.style.width = "100vw";
-      el.style.height = "26px";
-      el.style.pointerEvents = "none";
-      el.style.zIndex = "3";
-      document.documentElement.appendChild(el);
-    }
-    this.canvas = el;
-  }
-
-  private stopAndRemove(): void {
-    if (this.rafId) {
-      window.cancelAnimationFrame(this.rafId);
-      this.rafId = 0;
-    }
-    if (this.canvas) {
-      this.canvas.remove();
-      this.canvas = null;
-    }
-  }
-
-  private renderLoop = (): void => {
-    this.rafId = 0;
-    if (!this.canvas || !this.appearance || !this.palette || !this.playback) {
-      return;
-    }
-    if (document.hidden || this.activePanel !== "none") {
-      return;
-    }
-
+  private measureLayout = (): void => {
+    if (!this.canvas) return;
     const barEl = document.querySelector<HTMLElement>("ytmusic-player-bar");
-    const barHeight = barEl ? Math.round(barEl.getBoundingClientRect().height) : 72;
-    if (barHeight > 0) {
-      this.canvas.style.bottom = `${barHeight}px`;
+    const measured = barEl ? Math.round(barEl.getBoundingClientRect().height) : 72;
+    if (measured > 0 && measured !== this.cachedBarHeight) {
+      this.cachedBarHeight = measured;
+      this.canvas.style.bottom = `${measured}px`;
     }
 
     const w = Math.max(1, window.innerWidth);
@@ -122,27 +114,115 @@ export class PlayerBarVisualizer {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const targetW = Math.round(w * dpr);
     const targetH = Math.round(h * dpr);
+
+    this.cachedWidth = w;
+    this.cachedDpr = dpr;
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
+      this.cachedBarGrad = null;
+    }
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      if (this.rafId) {
+        window.cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+    } else if (this.canvas && this.activePanel === "none") {
+      this.measureLayout();
+      this.scheduleIfVisible();
+    }
+  };
+
+  private ensureCanvas(): void {
+    if (!this.listenersAttached) {
+      document.addEventListener("visibilitychange", this.handleVisibilityChange);
+      window.addEventListener("resize", this.measureLayout, { passive: true });
+      this.listenersAttached = true;
+    }
+    if (this.canvas && this.canvas.isConnected) return;
+
+    let el = document.getElementById(PLAYER_VIS_ID) as HTMLCanvasElement | null;
+    if (!el) {
+      el = document.createElement("canvas");
+      el.id = PLAYER_VIS_ID;
+      el.style.position = "fixed";
+      el.style.left = "0";
+      el.style.right = "0";
+      el.style.bottom = `${this.cachedBarHeight}px`;
+      el.style.width = "100vw";
+      el.style.height = "26px";
+      el.style.pointerEvents = "none";
+      el.style.zIndex = "3";
+      document.documentElement.appendChild(el);
+    }
+    this.canvas = el;
+    this.ctx = el.getContext("2d");
+    this.cachedBarGrad = null;
+    this.measureLayout();
+  }
+
+  private stopAndRemove(): void {
+    if (this.rafId) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (this.listenersAttached) {
+      document.removeEventListener(
+        "visibilitychange",
+        this.handleVisibilityChange,
+      );
+      window.removeEventListener("resize", this.measureLayout);
+      this.listenersAttached = false;
+    }
+    if (this.canvas) {
+      this.canvas.remove();
+      this.canvas = null;
+      this.ctx = null;
+      this.cachedBarGrad = null;
+    }
+  }
+
+  private renderLoop = (): void => {
+    this.rafId = 0;
+    if (
+      !this.canvas ||
+      !this.ctx ||
+      !this.appearance ||
+      !this.palette ||
+      !this.playback
+    ) {
+      return;
+    }
+    if (document.hidden || this.activePanel !== "none") {
+      return;
     }
 
-    const ctx = this.canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const ctx = this.ctx;
+    const w = this.cachedWidth;
+    const h = 26;
+    ctx.setTransform(this.cachedDpr, 0, 0, this.cachedDpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
     const playing = this.playback.is_playing;
-    const volGain = playing ? 0.4 + Math.max(0.1, this.playback.volume) * 0.6 : 0;
+    const volGain =
+      playing && this.playback.volume > 0
+        ? 0.4 + Math.max(0.1, this.playback.volume) * 0.6
+        : 0;
     const tSec = this.getLivePositionMs() / 1000;
-    const seed = hashSeed(`${this.playback.title}::${this.playback.artist}`);
-    const [ar, ag, ab] = hexToRgb(this.palette.accent_color);
+    const seed = this.cachedSeed;
+    const [ar, ag, ab] = this.cachedAccentRgb;
     const mode = this.appearance.visualizer_style;
 
     let maxLevel = 0;
 
     if (mode === "liquid_wave") {
-      const target = playing ? sampleSpectrumBand(6, 32, tSec, seed, volGain) : 0;
+      const target =
+        playing && volGain > 0
+          ? sampleSpectrumBand(6, 32, tSec, seed, volGain)
+          : 0;
       const prev = this.levels[0] ?? 0;
       const energy = prev + (target - prev) * (playing ? 0.16 : 0.08);
       this.levels[0] = energy;
@@ -174,16 +254,20 @@ export class PlayerBarVisualizer {
       const count = 72;
       const gap = 3;
       const barW = Math.max(2, (w - gap * (count + 1)) / count);
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, "rgba(255, 255, 255, 0.78)");
-      grad.addColorStop(0.45, `rgba(${ar}, ${ag}, ${ab}, 0.68)`);
-      grad.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0.05)`);
-      ctx.fillStyle = grad;
+      if (!this.cachedBarGrad) {
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.78)");
+        grad.addColorStop(0.45, `rgba(${ar}, ${ag}, ${ab}, 0.68)`);
+        grad.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0.05)`);
+        this.cachedBarGrad = grad;
+      }
+      ctx.fillStyle = this.cachedBarGrad;
 
       for (let i = 0; i < count; i++) {
-        const target = playing
-          ? sampleSpectrumBand(i, count, tSec, seed, volGain)
-          : 0;
+        const target =
+          playing && volGain > 0
+            ? sampleSpectrumBand(i, count, tSec, seed, volGain)
+            : 0;
         const prev = this.levels[i] ?? 0;
         const level = prev + (target - prev) * (playing ? 0.22 : 0.1);
         this.levels[i] = level;
@@ -198,7 +282,7 @@ export class PlayerBarVisualizer {
       }
     }
 
-    if (playing || maxLevel > 0.015) {
+    if ((playing && volGain > 0) || maxLevel > 0.015) {
       this.rafId = window.requestAnimationFrame(this.renderLoop);
     }
   };

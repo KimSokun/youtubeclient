@@ -141,7 +141,7 @@ fn handle_smtc_event(app: &AppHandle, event: MediaControlEvent) {
     };
 
     if let Err(err) = result {
-        eprintln!("[PulseYTM] SMTC event dispatch warning: {err}");
+        eprintln!("[K2YouTube Music] SMTC event dispatch warning: {err}");
     }
 }
 
@@ -224,11 +224,11 @@ pub fn register_global_shortcuts(app: &AppHandle, shortcuts: &ShortcutSettings) 
                 OverlayPanel::LyricsSplit | OverlayPanel::LyricsFull => OverlayPanel::None,
             };
             if let Err(e) = apply_overlay_panel(app_handle, next_panel) {
-                eprintln!("[PulseYTM] Lyrics toggle shortcut error: {e}");
+                eprintln!("[K2YouTube Music] Lyrics toggle shortcut error: {e}");
             }
         })
     {
-        eprintln!("[PulseYTM] Could not register shortcut '{toggle_combo}': {err}");
+        eprintln!("[K2YouTube Music] Could not register shortcut '{toggle_combo}': {err}");
     }
 
     Ok(())
@@ -256,11 +256,11 @@ fn register_transport_shortcut(
             return;
         }
         if let Err(e) = dispatch_playback_action(app_handle, action) {
-            eprintln!("[PulseYTM] Shortcut action dispatch error: {e}");
+            eprintln!("[K2YouTube Music] Shortcut action dispatch error: {e}");
         }
     }) {
         eprintln!(
-            "[PulseYTM] Global hotkey '{trimmed}' unavailable ({err}); SMTC remains active"
+            "[K2YouTube Music] Global hotkey '{trimmed}' unavailable ({err}); SMTC remains active"
         );
     }
 }

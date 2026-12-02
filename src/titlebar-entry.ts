@@ -18,6 +18,38 @@ document.head.appendChild(style);
 
 let activePanel: OverlayPanel = "none";
 let currentConfig: AppConfig | null = null;
+let pendingThemeConfig: AppConfig | null = null;
+let themeSaveInFlight = false;
+let themeSaveTimer: number | null = null;
+
+function flushThemeSave(): void {
+  if (themeSaveTimer !== null) {
+    window.clearTimeout(themeSaveTimer);
+    themeSaveTimer = null;
+  }
+  if (themeSaveInFlight || !pendingThemeConfig) {
+    return;
+  }
+  const payload = pendingThemeConfig;
+  pendingThemeConfig = null;
+  themeSaveInFlight = true;
+  void invoke<AppConfig>("save_config", { config: payload })
+    .then((saved) => {
+      themeSaveInFlight = false;
+      if (pendingThemeConfig) {
+        flushThemeSave();
+        return;
+      }
+      currentConfig = saved;
+      titlebar.setThemeMode(saved.appearance.theme);
+    })
+    .catch(() => {
+      themeSaveInFlight = false;
+      if (pendingThemeConfig) {
+        flushThemeSave();
+      }
+    });
+}
 
 const titlebar = createNativeTitlebar(
   document.body,
@@ -42,15 +74,20 @@ const titlebar = createNativeTitlebar(
       },
     };
     currentConfig = updated;
+    pendingThemeConfig = updated;
     titlebar.setThemeMode(nextTheme);
-    void invoke<AppConfig>("save_config", { config: updated })
-      .then((saved) => {
-        currentConfig = saved;
-        titlebar.setThemeMode(saved.appearance.theme);
-      })
-      .catch(() => {});
+    if (themeSaveTimer !== null) {
+      window.clearTimeout(themeSaveTimer);
+    }
+    themeSaveTimer = window.setTimeout(() => {
+      themeSaveTimer = null;
+      flushThemeSave();
+    }, 120);
   },
 );
+
+window.addEventListener("pagehide", flushThemeSave);
+window.addEventListener("beforeunload", flushThemeSave);
 
 void invoke<AppConfig>("get_config")
   .then((cfg) => {
@@ -81,6 +118,9 @@ void listen<boolean>("shell:auth_mode", (event) => {
 }).catch(() => {});
 
 void listen<AppConfig>("config:updated", (event) => {
+  if (pendingThemeConfig || themeSaveInFlight) {
+    return;
+  }
   currentConfig = event.payload;
   titlebar.setThemeMode(event.payload.appearance.theme);
 }).catch(() => {});

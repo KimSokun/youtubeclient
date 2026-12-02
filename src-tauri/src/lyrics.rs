@@ -2,11 +2,14 @@ use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
+
+static JSON_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Bump cache namespace when matching/validation logic improves so previously poisoned
 /// cache entries (e.g. broken late-starting LRCLIB records) refresh automatically.
@@ -116,7 +119,7 @@ impl LyricsProvider for LrcLibProvider {
 
                 let resp = client
                     .get("https://lrclib.net/api/get")
-                    .header("User-Agent", "K2YouTubeMusic/0.2.0 (https://music.youtube.com)")
+                    .header("User-Agent", "K2YouTubeMusic/0.2.1 (https://music.youtube.com)")
                     .query(&exact_params)
                     .timeout(std::time::Duration::from_secs(8))
                     .send()
@@ -176,7 +179,7 @@ async fn search_lrclib(
 ) -> AppResult<Vec<LrcLibResponse>> {
     let resp = client
         .get("https://lrclib.net/api/search")
-        .header("User-Agent", "K2YouTubeMusic/0.2.0 (https://music.youtube.com)")
+        .header("User-Agent", "K2YouTubeMusic/0.2.1 (https://music.youtube.com)")
         .query(&[("q", q)])
         .timeout(std::time::Duration::from_secs(8))
         .send()
@@ -494,7 +497,7 @@ impl LyricsService {
                 Ok(None) => continue,
                 Err(err) => {
                     eprintln!(
-                        "[PulseYTM] Lyrics provider '{}' warning: {err}",
+                        "[K2YouTube Music] Lyrics provider '{}' warning: {err}",
                         provider.name()
                     );
                 }
@@ -744,9 +747,18 @@ pub fn save_json_atomic<T: Serialize>(path: &PathBuf, value: &T) -> AppResult<()
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(value)?)?;
-    fs::rename(&tmp, path)?;
+    let seq = JSON_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("cache");
+    let tmp = path.with_file_name(format!("{file_name}.{seq}.tmp"));
+    let serialized = serde_json::to_string_pretty(value)?;
+    fs::write(&tmp, &serialized)?;
+    if let Err(_err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        fs::write(path, serialized)?;
+    }
     Ok(())
 }
 

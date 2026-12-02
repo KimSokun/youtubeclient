@@ -2,6 +2,8 @@ use std::fs;
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -11,6 +13,7 @@ use crate::error::{AppError, AppResult};
 const CONFIG_FILE_NAME: &str = "config.json";
 const CUSTOM_BG_FILE_NAME: &str = "custom_background.dat";
 const MAX_CUSTOM_BG_BYTES: usize = 6 * 1024 * 1024; // 6 MB cap for persisted data URL
+static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Active visual theme mode injected into the YouTube Music shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -204,10 +207,11 @@ pub struct AppConfig {
     pub shortcuts: ShortcutSettings,
 }
 
-/// Manages reading and atomic persistence of `config.json` and custom background photo in `%APPDATA%`.
+/// Manages reading and serialized atomic persistence of `config.json` and custom background photo in `%APPDATA%`.
 pub struct ConfigStore {
     path: PathBuf,
     custom_bg_path: PathBuf,
+    io_lock: Mutex<()>,
 }
 
 impl ConfigStore {
@@ -221,12 +225,40 @@ impl ConfigStore {
         Ok(Self {
             path: dir.join(CONFIG_FILE_NAME),
             custom_bg_path: dir.join(CUSTOM_BG_FILE_NAME),
+            io_lock: Mutex::new(()),
         })
     }
 
     #[cfg(test)]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Writes `contents` atomically using a unique temp file under `io_lock`, with a safe
+    /// direct-write fallback if Windows Defender or another process transiently holds rename.
+    fn write_atomic(&self, target: &PathBuf, contents: &str) -> AppResult<()> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::Config("Config I/O mutex poisoned".to_string()))?;
+
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let file_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config");
+        let tmp_path = target.with_file_name(format!("{file_name}.{seq}.tmp"));
+
+        fs::write(&tmp_path, contents)?;
+        if let Err(_rename_err) = fs::rename(&tmp_path, target) {
+            let _ = fs::remove_file(&tmp_path);
+            fs::write(target, contents)?;
+        }
+        Ok(())
     }
 
     /// Loads configuration from disk, writing defaults when missing and preserving recovery on parse errors.
@@ -242,7 +274,7 @@ impl ConfigStore {
             Ok(config) => Ok(config),
             Err(err) => {
                 eprintln!(
-                    "[PulseYTM] Warning: corrupt config at {} ({err}); falling back to defaults",
+                    "[K2YouTube Music] Warning: corrupt config at {} ({err}); falling back to defaults",
                     self.path.display()
                 );
                 Ok(AppConfig::default())
@@ -250,17 +282,10 @@ impl ConfigStore {
         }
     }
 
-    /// Persists configuration atomically via a temporary file rename.
+    /// Persists configuration atomically via a serialized unique temporary file rename.
     pub fn save(&self, config: &AppConfig) -> AppResult<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        let tmp_path = self.path.with_extension("json.tmp");
         let serialized = serde_json::to_string_pretty(config)?;
-        fs::write(&tmp_path, serialized)?;
-        fs::rename(&tmp_path, &self.path)?;
-        Ok(())
+        self.write_atomic(&self.path, &serialized)
     }
 
     /// Saves a validated custom wallpaper (`data:image/...` or `https://...`) atomically to `%APPDATA%`.
@@ -278,16 +303,11 @@ impl ConfigStore {
             ));
         }
 
-        if let Some(parent) = self.custom_bg_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp_path = self.custom_bg_path.with_extension("dat.tmp");
-        fs::write(&tmp_path, trimmed)?;
-        fs::rename(&tmp_path, &self.custom_bg_path)?;
-        Ok(())
+        self.write_atomic(&self.custom_bg_path, trimmed)
     }
 
     pub fn load_custom_background(&self) -> Option<String> {
+        let _guard = self.io_lock.lock().ok()?;
         if !self.custom_bg_path.exists() {
             return None;
         }
@@ -298,6 +318,10 @@ impl ConfigStore {
     }
 
     pub fn clear_custom_background(&self) -> AppResult<()> {
+        let _guard = self
+            .io_lock
+            .lock()
+            .map_err(|_| AppError::Config("Config I/O mutex poisoned".to_string()))?;
         if self.custom_bg_path.exists() {
             fs::remove_file(&self.custom_bg_path)?;
         }
@@ -325,6 +349,7 @@ mod tests {
         let store = ConfigStore {
             path: path.clone(),
             custom_bg_path: dir.join(CUSTOM_BG_FILE_NAME),
+            io_lock: Mutex::new(()),
         };
         assert_eq!(store.path(), path.as_path());
 
@@ -368,6 +393,44 @@ mod tests {
         fs::write(&path, "{ invalid json")?;
         let recovered = store.load_or_default()?;
         assert_eq!(recovered, AppConfig::default());
+
+        let _ = fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_saves_never_fail_or_corrupt() -> AppResult<()> {
+        use std::sync::Arc;
+        use std::thread;
+
+        let dir = temp_config_dir("concurrent");
+        let store = Arc::new(ConfigStore {
+            path: dir.join(CONFIG_FILE_NAME),
+            custom_bg_path: dir.join(CUSTOM_BG_FILE_NAME),
+            io_lock: Mutex::new(()),
+        });
+
+        let mut handles = Vec::new();
+        for i in 0..16u8 {
+            let s = Arc::clone(&store);
+            handles.push(thread::spawn(move || {
+                let mut cfg = AppConfig::default();
+                cfg.appearance.blur_intensity = 20 + i;
+                cfg.appearance.bg_brightness = 50 + i;
+                s.save(&cfg)
+            }));
+        }
+
+        for h in handles {
+            let res = h
+                .join()
+                .map_err(|_| AppError::Config("Thread join failed".to_string()))?;
+            res?;
+        }
+
+        let final_cfg = store.load_or_default()?;
+        assert!(final_cfg.appearance.blur_intensity >= 20);
+        assert!(final_cfg.appearance.bg_brightness >= 50);
 
         let _ = fs::remove_dir_all(dir);
         Ok(())

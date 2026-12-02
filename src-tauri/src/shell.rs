@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, Webview, WebviewUrl, Window,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, Window,
     WindowEvent,
 };
 use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
@@ -23,11 +23,16 @@ const YTM_DEFAULT_URL: &str = "https://music.youtube.com";
 /// Self-contained Shadow DOM bridge + theme engine + lazy React overlay bundle injected into `ytm`.
 const YTM_OVERLAY_JS: &str = include_str!("../../dist/overlay.iife.js");
 
-/// Safe WebView2 flags keeping Chromium MediaRouter / Cast enabled so YouTube Music's
-/// "Connect to a device" (Chromecast / TV Lounge) and Google Sign-In OAuth work natively.
+/// Safe WebView2 flags keeping Chromium MediaRouter / Cast enabled while DISABLING background
+/// throttling & window occlusion suspension so YouTube Music audio NEVER drops when minimized
+/// or hidden to the Windows System Tray.
 const WEBVIEW2_OPT_ARGS: &str = concat!(
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,AutofillServerCommunication ",
+    "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,AutofillServerCommunication ",
     "--enable-features=MediaRouter,CastMediaRouteProvider,GlobalMediaControlsCastStartStop ",
+    "--disable-background-timer-throttling ",
+    "--disable-renderer-backgrounding ",
+    "--disable-backgrounding-occluded-windows ",
+    "--autoplay-policy=no-user-gesture-required ",
     "--disable-extensions ",
     "--disable-component-update ",
     "--disable-sync ",
@@ -63,14 +68,14 @@ pub fn create_native_shell(app: &AppHandle, config: &AppConfig) -> AppResult<Win
     configure_windows_frame(&window);
 
     if let Err(err) = apply_vibrancy_mode(&window, config.appearance.vibrancy_effect) {
-        eprintln!("[PulseYTM] Vibrancy initialization warning: {err}");
+        eprintln!("[K2YouTube Music] Vibrancy initialization warning: {err}");
     }
 
     let scale = window.scale_factor().unwrap_or(1.0);
     let physical = window.inner_size()?;
     let (tb_rect, ytm_rect) = compute_non_overlapping_rects(physical, scale);
 
-    // Zone 1: Local 44px Windows 11 Titlebar (zero React, zero overlap with YouTube Music)
+    // Zone 1: Local 40px Windows 11 Titlebar (zero React, zero overlap with YouTube Music)
     window.add_child(
         WebviewBuilder::new(
             TITLEBAR_WEBVIEW_LABEL,
@@ -82,7 +87,7 @@ pub fn create_native_shell(app: &AppHandle, config: &AppConfig) -> AppResult<Win
         tb_rect.size,
     )?;
 
-    // Zone 2: Embedded YouTube Music WebView2 below the 44px Titlebar
+    // Zone 2: Embedded YouTube Music WebView2 below the 40px Titlebar
     let ytm_url: url::Url = YTM_DEFAULT_URL.parse()?;
     let nav_app = app.clone();
     window.add_child(
@@ -163,7 +168,7 @@ fn attach_window_lifecycle(window: &Window, app: AppHandle) {
     window.on_window_event(move |event| match event {
         WindowEvent::Resized(physical_size) => {
             if let Err(err) = sync_child_webview_bounds(&app, *physical_size, None) {
-                eprintln!("[PulseYTM] Resize sync warning: {err}");
+                eprintln!("[K2YouTube Music] Resize sync warning: {err}");
             }
             if let Some(main_win) = app.get_window(MAIN_WINDOW_LABEL)
                 && let Ok(is_max) = main_win.is_maximized()
@@ -179,7 +184,7 @@ fn attach_window_lifecycle(window: &Window, app: AppHandle) {
         } => {
             if let Err(err) = sync_child_webview_bounds(&app, *new_inner_size, Some(*scale_factor))
             {
-                eprintln!("[PulseYTM] DPI scale sync warning: {err}");
+                eprintln!("[K2YouTube Music] DPI scale sync warning: {err}");
             }
         }
         WindowEvent::CloseRequested { api, .. } => {
@@ -190,49 +195,14 @@ fn attach_window_lifecycle(window: &Window, app: AppHandle) {
 
             if should_hide_to_tray {
                 api.prevent_close();
-                if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
-                    set_webview_low_memory_mode(&ytm, true);
-                }
                 if let Some(main_win) = app.get_window(MAIN_WINDOW_LABEL) {
                     let _ = main_win.hide();
                 }
             }
         }
-        WindowEvent::Focused(true) => {
-            if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
-                set_webview_low_memory_mode(&ytm, false);
-            }
-        }
         _ => {}
     });
 }
-
-/// Switches WebView2's native `MemoryUsageTargetLevel` (LOW reclaims V8/GPU caches while hidden/minimized).
-#[cfg(target_os = "windows")]
-pub fn set_webview_low_memory_mode(webview: &Webview, low_memory: bool) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
-    };
-    use windows::core::Interface;
-
-    let level = if low_memory {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-    } else {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
-    };
-
-    let _ = webview.with_webview(move |platform_wv| unsafe {
-        if let Ok(core) = platform_wv.controller().CoreWebView2()
-            && let Ok(core19) = core.cast::<ICoreWebView2_19>()
-        {
-            let _ = core19.SetMemoryUsageTargetLevel(level);
-        }
-    });
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn set_webview_low_memory_mode(_webview: &Webview, _low_memory: bool) {}
 
 /// Applies Windows 11 rounded corners and native snap-capable frame styles on an undecorated window.
 #[cfg(target_os = "windows")]
@@ -278,7 +248,7 @@ pub fn apply_vibrancy_mode(window: &Window, mode: VibrancyMode) -> AppResult<()>
     match mode {
         VibrancyMode::Mica => {
             if let Err(err) = apply_mica(window, Some(true)) {
-                eprintln!("[PulseYTM] Mica unavailable ({err}); falling back to Acrylic");
+                eprintln!("[K2YouTube Music] Mica unavailable ({err}); falling back to Acrylic");
                 apply_acrylic(window, Some((16, 16, 24, 165)))?;
             }
         }
@@ -385,9 +355,6 @@ pub fn show_and_focus_main_window(app: &AppHandle) -> AppResult<()> {
     if window.is_minimized()? {
         window.unminimize()?;
     }
-    if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
-        set_webview_low_memory_mode(&ytm, false);
-    }
     window.show()?;
     window.set_focus()?;
     Ok(())
@@ -400,9 +367,6 @@ pub fn toggle_main_window_visibility(app: &AppHandle) -> AppResult<()> {
         .ok_or_else(|| AppError::Shell("Main window not found".to_string()))?;
 
     if window.is_visible()? && !window.is_minimized()? {
-        if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
-            set_webview_low_memory_mode(&ytm, true);
-        }
         window.hide()?;
     } else {
         show_and_focus_main_window(app)?;
@@ -481,11 +445,19 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
         ),
         PlaybackAction::SetVolume(vol) => {
             let clamped = vol.clamp(0.0, 1.0);
+            let pct = (clamped * 100.0).round() as u32;
             format!(
                 r#"
                 (() => {{
                   const video = document.querySelector('video');
-                  if (video) video.volume = {clamped};
+                  if (video) {{
+                    video.muted = {clamped} <= 0.001;
+                    video.volume = {clamped};
+                  }}
+                  const slider = document.querySelector('ytmusic-player-bar #volume-slider');
+                  if (slider && 'value' in slider) {{
+                    slider.value = {pct};
+                  }}
                 }})();
                 "#
             )

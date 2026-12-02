@@ -463,19 +463,58 @@ export function LyricsOverlay({
     return () => window.removeEventListener("keydown", onKey);
   }, [onModeChange, searchOpen]);
 
-  // 60 FPS local playback clock synced directly to the live `<video>` element
+  // Sync immediately when paused or seeked without burning CPU on an idle rAF loop
   useEffect(() => {
+    setLiveMs(getLivePositionMs());
+  }, [playback.position_ms, playback.is_playing, getLivePositionMs]);
+
+  // Throttled live playback clock (~30 FPS on Lyrics, ~4 FPS on Queue, 0 FPS when paused/hidden)
+  useEffect(() => {
+    if (!playback.is_playing) {
+      return undefined;
+    }
+
     let rafId = 0;
-    const tick = () => {
-      const next = getLivePositionMs();
-      setLiveMs((prev) => (prev === next ? prev : next));
+    let lastCommit = 0;
+    const minIntervalMs = rightTab === "lyrics" ? 33 : 240;
+
+    const tick = (now: number) => {
+      rafId = 0;
+      if (document.hidden) {
+        return;
+      }
+      if (now - lastCommit >= minIntervalMs) {
+        lastCommit = now;
+        const next = getLivePositionMs();
+        setLiveMs((prev) => (prev === next ? prev : next));
+      }
       rafId = window.requestAnimationFrame(tick);
     };
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!rafId) {
+        lastCommit = 0;
+        rafId = window.requestAnimationFrame(tick);
+      }
     };
-  }, [getLivePositionMs]);
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(tick);
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [playback.is_playing, rightTab, getLivePositionMs]);
 
   // Refresh live Up Next queue whenever Queue tab is open or track changes
   useEffect(() => {
@@ -658,6 +697,9 @@ export function LyricsOverlay({
     [],
   );
 
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+
   useEffect(() => {
     if (
       rightTab !== "lyrics" ||
@@ -674,10 +716,12 @@ export function LyricsOverlay({
     scrollActiveLineIntoView(activeIndex, !isInitialJump);
   }, [activeIndex, rightTab, scrollActiveLineIntoView]);
 
+  // Only perform an instant scroll recenter on layout/tab/track switches (never on every line advance!)
   useEffect(() => {
-    if (rightTab === "lyrics" && activeIndex >= 0) {
+    const idx = activeIndexRef.current;
+    if (rightTab === "lyrics" && idx >= 0) {
       const frame = window.requestAnimationFrame(() => {
-        scrollActiveLineIntoView(activeIndex, false);
+        scrollActiveLineIntoView(idx, false);
       });
       return () => window.cancelAnimationFrame(frame);
     }
@@ -687,7 +731,6 @@ export function LyricsOverlay({
     rightTab,
     config.appearance.artwork_style,
     lyrics,
-    activeIndex,
     scrollActiveLineIntoView,
   ]);
 

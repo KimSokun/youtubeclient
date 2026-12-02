@@ -27,7 +27,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Err(err) = show_and_focus_main_window(app) {
-                eprintln!("[PulseYTM] Single-instance focus warning: {err}");
+                eprintln!("[K2YouTube Music] Single-instance focus warning: {err}");
             }
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -54,11 +54,11 @@ pub fn run() {
             init_system_tray(app_handle)?;
 
             if let Err(err) = init_windows_smtc(app_handle, &main_window) {
-                eprintln!("[PulseYTM] Windows SMTC initialization warning: {err}");
+                eprintln!("[K2YouTube Music] Windows SMTC initialization warning: {err}");
             }
 
             if let Err(err) = register_global_shortcuts(app_handle, &config.shortcuts) {
-                eprintln!("[PulseYTM] Global shortcut initialization warning: {err}");
+                eprintln!("[K2YouTube Music] Global shortcut initialization warning: {err}");
             }
 
             Ok(())
@@ -86,7 +86,7 @@ pub fn run() {
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {
-        eprintln!("[PulseYTM] Fatal Tauri runtime error: {err}");
+        eprintln!("[K2YouTube Music] Fatal Tauri runtime error: {err}");
         std::process::exit(1);
     }
 }

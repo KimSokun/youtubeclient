@@ -42,6 +42,7 @@ type SettingsTab =
 interface SettingsModalProps {
   config: AppConfig;
   customBgUrl: string | null;
+  saveStatus: "idle" | "saving" | "saved" | "error";
   onConfigChange: (next: AppConfig) => void;
   onCustomBgChange: (url: string | null) => void;
   onOpenDevices: () => void;
@@ -267,7 +268,15 @@ function compressImageFileToDataUrl(file: File): Promise<string> {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", 0.94));
+        let result = canvas.toDataURL("image/jpeg", 0.94);
+        // Ensure even huge high-detail images stay safely under the 6 MB storage cap
+        if (result.length > 5_400_000) {
+          result = canvas.toDataURL("image/jpeg", 0.82);
+        }
+        if (result.length > 5_400_000) {
+          result = canvas.toDataURL("image/jpeg", 0.68);
+        }
+        resolve(result);
       };
       img.src = rawUrl;
     };
@@ -300,6 +309,7 @@ function formatKeyEventToAccelerator(e: KeyboardEvent): string | null {
 export function SettingsModal({
   config,
   customBgUrl,
+  saveStatus,
   onConfigChange,
   onCustomBgChange,
   onOpenDevices,
@@ -330,15 +340,35 @@ export function SettingsModal({
     void listAudioOutputDevices().then(setAudioDevices);
   }, []);
 
-  // Close settings with Escape when not recording a shortcut
+  const commitCssIfDirty = () => {
+    if (cssDraft !== config.appearance.custom_css) {
+      onConfigChange({
+        ...config,
+        appearance: {
+          ...config.appearance,
+          custom_css: cssDraft,
+        },
+      });
+    }
+  };
+
+  const handleClose = () => {
+    commitCssIfDirty();
+    onClose();
+  };
+
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
+  // Close settings with Escape when not recording a shortcut (stable listener, zero churn)
   useEffect(() => {
     if (recordingKey) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") handleCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [recordingKey, onClose]);
+  }, [recordingKey]);
 
   useEffect(() => {
     if (!recordingKey) return;
@@ -503,7 +533,7 @@ export function SettingsModal({
             </h1>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               title="Back to Music (Esc)"
               aria-label="Close Settings"
               className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/75 hover:bg-white/18 hover:text-white transition-colors cursor-pointer"
@@ -562,7 +592,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/85">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-white/45">
-                v0.2.0
+                v0.2.1
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-white/55">
@@ -583,13 +613,29 @@ export function SettingsModal({
                 Changes apply live to YouTube Music without reloading.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-full bg-white/[0.1] px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
-            >
-              Done
-            </button>
+            <div className="flex items-center gap-2.5">
+              {saveStatus === "saving" ? (
+                <span className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-medium text-white/75">
+                  Saving...
+                </span>
+              ) : saveStatus === "saved" ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 px-3 py-1 text-[11px] font-semibold text-emerald-200">
+                  <Check className="h-3 w-3" />
+                  Saved
+                </span>
+              ) : saveStatus === "error" ? (
+                <span className="rounded-full bg-rose-500/25 border border-rose-400/40 px-3 py-1 text-[11px] font-semibold text-rose-200">
+                  Save error
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={handleClose}
+                className="rounded-full bg-white/[0.1] px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
           </header>
 
           <div className="pulse-settings-scroll flex-1 overflow-y-auto px-8 py-6 space-y-6">
@@ -1232,6 +1278,7 @@ export function SettingsModal({
                     rows={4}
                     value={cssDraft}
                     onChange={(e) => setCssDraft(e.target.value)}
+                    onBlur={commitCssIfDirty}
                     placeholder="/* Example: ytmusic-player-bar { border-top-color: rgba(255,255,255,0.2); } */"
                     spellCheck={false}
                     className="w-full rounded-lg border border-white/10 bg-black/45 p-3 font-mono text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-rose-400 focus:outline-none"
@@ -1499,7 +1546,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-white/80">
-                        v0.2.0
+                        v0.2.1
                       </span>
                     </div>
                     <p className="text-xs text-white/65 mt-1">

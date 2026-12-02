@@ -617,6 +617,9 @@ function buildThemeCss(
 }
 
 export class ThemeEngine {
+  private lastThemeCss = "";
+  private lastCustomCss = "";
+
   /**
    * Renders the fixed full-bleed backdrop image layer behind YouTube Music:
    * - Mode 1 (Custom Photo): Displays user's photo at exact user blur (`0px` = razor sharp, no zoom/softening;
@@ -683,6 +686,10 @@ export class ThemeEngine {
         img.src = activeUrl;
       }
 
+      let nextOpacity: string;
+      let nextFilter: string;
+      let nextTransform: string;
+
       if (useCustom) {
         const blur = Math.max(0, Math.min(80, appearance.custom_bg_blur));
         const opacity = Math.max(
@@ -690,34 +697,44 @@ export class ThemeEngine {
           Math.min(1, appearance.custom_bg_opacity / 100),
         );
         // Keep 0px Clear photos pixel-sharp (no transform scaling, no blur filter!)
-        img.style.opacity = opacity.toFixed(2);
-        img.style.filter =
+        nextOpacity = opacity.toFixed(2);
+        nextFilter =
           blur > 0
             ? `blur(${blur}px) saturate(${blur >= 24 ? "1.35" : "1.1"})`
             : "none";
-        img.style.transform =
+        nextTransform =
           blur > 0
             ? `scale(${Math.min(1.22, 1 + blur * 0.004).toFixed(3)})`
             : "none";
       } else {
         // ytm-rs style dreamy luminous blurred album-art backdrop behind the entire app
         const blur = Math.max(36, Math.round((appearance.blur_intensity / 100) * 86));
-        img.style.opacity = "0.78";
-        img.style.filter = `blur(${blur}px) saturate(1.55)`;
-        img.style.transform = "scale(1.22)";
+        nextOpacity = "0.78";
+        nextFilter = `blur(${blur}px) saturate(1.55)`;
+        nextTransform = "scale(1.22)";
+      }
+
+      if (img.style.opacity !== nextOpacity) img.style.opacity = nextOpacity;
+      if (img.style.filter !== nextFilter) img.style.filter = nextFilter;
+      if (img.style.transform !== nextTransform) {
+        img.style.transform = nextTransform;
       }
     }
 
     if (scrim) {
       const extraDim = ((100 - clampedBright) / 100) * 0.48;
+      let nextScrimBg: string;
       if (useCustom) {
         const topAlpha = Math.min(0.84, 0.22 + extraDim).toFixed(2);
         const botAlpha = Math.min(0.9, 0.46 + extraDim).toFixed(2);
-        scrim.style.background = `linear-gradient(180deg, rgba(8,9,14,${topAlpha}), rgba(8,9,14,${botAlpha}))`;
+        nextScrimBg = `linear-gradient(180deg, rgba(8,9,14,${topAlpha}), rgba(8,9,14,${botAlpha}))`;
       } else {
         const topAlpha = Math.min(0.82, 0.24 + extraDim).toFixed(2);
         const botAlpha = Math.min(0.9, 0.52 + extraDim).toFixed(2);
-        scrim.style.background = `linear-gradient(180deg, rgba(8,10,16,${topAlpha}), rgba(8,10,16,${botAlpha}))`;
+        nextScrimBg = `linear-gradient(180deg, rgba(8,10,16,${topAlpha}), rgba(8,10,16,${botAlpha}))`;
+      }
+      if (scrim.style.background !== nextScrimBg) {
+        scrim.style.background = nextScrimBg;
       }
     }
 
@@ -740,6 +757,13 @@ export class ThemeEngine {
       coverUrl,
     );
 
+    const nextThemeCss = buildThemeCss(
+      appearance,
+      palette,
+      hasBackdrop,
+      isCustomPhoto,
+    );
+
     let themeStyle = document.getElementById(
       THEME_STYLE_ID,
     ) as HTMLStyleElement | null;
@@ -747,13 +771,12 @@ export class ThemeEngine {
       themeStyle = document.createElement("style");
       themeStyle.id = THEME_STYLE_ID;
       (document.head ?? document.documentElement).appendChild(themeStyle);
+      this.lastThemeCss = "";
     }
-    themeStyle.textContent = buildThemeCss(
-      appearance,
-      palette,
-      hasBackdrop,
-      isCustomPhoto,
-    );
+    if (nextThemeCss !== this.lastThemeCss) {
+      themeStyle.textContent = nextThemeCss;
+      this.lastThemeCss = nextThemeCss;
+    }
 
     let customStyle = document.getElementById(
       CUSTOM_CSS_ID,
@@ -764,10 +787,15 @@ export class ThemeEngine {
         customStyle = document.createElement("style");
         customStyle.id = CUSTOM_CSS_ID;
         (document.head ?? document.documentElement).appendChild(customStyle);
+        this.lastCustomCss = "";
       }
-      customStyle.textContent = trimmedCustom;
+      if (trimmedCustom !== this.lastCustomCss) {
+        customStyle.textContent = trimmedCustom;
+        this.lastCustomCss = trimmedCustom;
+      }
     } else if (customStyle) {
       customStyle.remove();
+      this.lastCustomCss = "";
     }
   }
 }

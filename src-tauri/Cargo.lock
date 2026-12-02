@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "k2youtube_music"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "image",
  "raw-window-handle",
@@ -2061,7 +2061,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "url",
- "webview2-com",
  "window-vibrancy",
  "windows",
 ]

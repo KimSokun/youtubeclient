@@ -1,6 +1,6 @@
 [package]
 name = "k2youtube_music"
-version = "0.2.0"
+version = "0.2.1"
 description = "K2YouTube Music — Ultra-lightweight YouTube Music desktop client for Windows (Developed by Kun)"
 authors = ["Kun"]
 edition = "2024"
@@ -30,7 +30,6 @@ thiserror = "2"
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

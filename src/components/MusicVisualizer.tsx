@@ -129,8 +129,50 @@ export function MusicVisualizer({
       phase: i * 0.7,
     }));
 
+    // Pre-render a single reusable bokeh sprite for starfield_particles (avoids 2,520 gradient allocs/sec)
+    let orbSprite: HTMLCanvasElement | null = null;
+    if (styleMode === "starfield_particles") {
+      orbSprite = document.createElement("canvas");
+      orbSprite.width = 64;
+      orbSprite.height = 64;
+      const octx = orbSprite.getContext("2d");
+      if (octx) {
+        const g = octx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, "rgba(255, 255, 255, 1)");
+        g.addColorStop(0.45, `rgba(${ar}, ${ag}, ${ab}, 0.75)`);
+        g.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0)`);
+        octx.fillStyle = g;
+        octx.fillRect(0, 0, 64, 64);
+      }
+    }
+
+    const waveLayers = [
+      {
+        amp: 0.32,
+        speed: 1.5,
+        freq: 2.1,
+        fill: `rgba(${ar}, ${ag}, ${ab}, 0.26)`,
+        stroke: `rgba(${ar}, ${ag}, ${ab}, 0.75)`,
+      },
+      {
+        amp: 0.24,
+        speed: -1.9,
+        freq: 3.0,
+        fill: "rgba(255, 255, 255, 0.10)",
+        stroke: "rgba(255, 255, 255, 0.52)",
+      },
+      {
+        amp: 0.18,
+        speed: 2.6,
+        freq: 4.2,
+        fill: `rgba(${ar}, ${ag}, ${ab}, 0.14)`,
+        stroke: "rgba(255, 255, 255, 0.36)",
+      },
+    ];
+
     let width = 0;
     let height = 0;
+    let auroraGrad: CanvasGradient | null = null;
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -139,6 +181,14 @@ export function MusicVisualizer({
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const baseY = height - 2;
+      const maxH = height * 0.78;
+      const grad = ctx.createLinearGradient(0, baseY - maxH, 0, baseY);
+      grad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+      grad.addColorStop(0.35, `rgba(${ar}, ${ag}, ${ab}, 0.85)`);
+      grad.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0.16)`);
+      auroraGrad = grad;
     };
 
     resize();
@@ -149,8 +199,17 @@ export function MusicVisualizer({
     let idleFrames = 0;
 
     const draw = () => {
+      rafId = 0;
+      // Pause canvas painting completely when minimized or hidden (zero background GPU/CPU burn)
+      if (document.hidden) {
+        return;
+      }
+
       const playing = isPlayingRef.current;
-      const volGain = playing ? 0.42 + Math.max(0.1, volumeRef.current) * 0.58 : 0;
+      const volGain =
+        playing && volumeRef.current > 0
+          ? 0.42 + Math.max(0.1, volumeRef.current) * 0.58
+          : 0;
       const tSec = getLivePositionMs() / 1000;
       const seed = seedRef.current;
 
@@ -161,12 +220,15 @@ export function MusicVisualizer({
         const cy = height * 0.5;
         const baseRadius = Math.min(width, height) * (variant === "halo" ? 0.37 : 0.24);
         const maxBar = Math.min(width, height) * (variant === "halo" ? 0.11 : 0.12);
+        ctx.lineWidth = Math.max(2, (Math.PI * 2 * baseRadius) / (haloCount * 2.4));
+        ctx.lineCap = "round";
 
         for (let i = 0; i < haloCount; i++) {
           const mirrorIdx = i < haloCount / 2 ? i : haloCount - 1 - i;
-          const target = playing
-            ? sampleSpectrumBand(mirrorIdx, haloCount / 2, tSec, seed, volGain)
-            : 0.03;
+          const target =
+            playing && volGain > 0
+              ? sampleSpectrumBand(mirrorIdx, haloCount / 2, tSec, seed, volGain)
+              : 0.03;
           const prev = haloLevels[i] ?? 0;
           const level = prev + (target - prev) * (playing ? 0.2 : 0.08);
           haloLevels[i] = level;
@@ -178,8 +240,6 @@ export function MusicVisualizer({
           const y2 = cy + Math.sin(angle) * (baseRadius + len);
 
           ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.28 + level * 0.65).toFixed(2)})`;
-          ctx.lineWidth = Math.max(2, (Math.PI * 2 * baseRadius) / (haloCount * 2.4));
-          ctx.lineCap = "round";
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -190,16 +250,13 @@ export function MusicVisualizer({
         const barW = Math.max(2, (width - gap * (barCount + 1)) / barCount);
         const maxH = height * 0.78;
         const baseY = height - 2;
-
-        const grad = ctx.createLinearGradient(0, baseY - maxH, 0, baseY);
-        grad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
-        grad.addColorStop(0.35, `rgba(${ar}, ${ag}, ${ab}, 0.85)`);
-        grad.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0.16)`);
+        const barFill = auroraGrad ?? `rgba(${ar}, ${ag}, ${ab}, 0.8)`;
 
         for (let i = 0; i < barCount; i++) {
-          const target = playing
-            ? sampleSpectrumBand(i, barCount, tSec, seed, volGain)
-            : 0.015;
+          const target =
+            playing && volGain > 0
+              ? sampleSpectrumBand(i, barCount, tSec, seed, volGain)
+              : 0.015;
           const prev = levels[i] ?? 0;
           const level = prev + (target - prev) * (playing ? 0.22 : 0.09);
           levels[i] = level;
@@ -211,7 +268,7 @@ export function MusicVisualizer({
           const y = baseY - h;
           const radius = Math.min(barW * 0.5, 4);
 
-          ctx.fillStyle = grad;
+          ctx.fillStyle = barFill;
           ctx.beginPath();
           ctx.roundRect(x, y, barW, h, [radius, radius, 0, 0]);
           ctx.fill();
@@ -222,21 +279,16 @@ export function MusicVisualizer({
           ctx.fillRect(x, peakY, barW, 2);
         }
       } else if (styleMode === "liquid_wave") {
-        const layers = [
-          { amp: 0.32, speed: 1.5, freq: 2.1, alpha: 0.34, fill: `rgba(${ar}, ${ag}, ${ab}, 0.26)`, stroke: `rgba(${ar}, ${ag}, ${ab}, 0.75)` },
-          { amp: 0.24, speed: -1.9, freq: 3.0, alpha: 0.28, fill: `rgba(255, 255, 255, 0.10)`, stroke: `rgba(255, 255, 255, 0.52)` },
-          { amp: 0.18, speed: 2.6, freq: 4.2, alpha: 0.24, fill: `rgba(${ar}, ${ag}, ${ab}, 0.14)`, stroke: `rgba(255, 255, 255, 0.36)` },
-        ];
-
-        const energyTarget = playing
-          ? sampleSpectrumBand(8, 32, tSec, seed, volGain)
-          : 0.06;
+        const energyTarget =
+          playing && volGain > 0
+            ? sampleSpectrumBand(8, 32, tSec, seed, volGain)
+            : 0.06;
         const prevEnergy = levels[0] ?? 0;
         const energy = prevEnergy + (energyTarget - prevEnergy) * (playing ? 0.16 : 0.06);
         levels[0] = energy;
 
-        for (let l = 0; l < layers.length; l++) {
-          const layer = layers[l];
+        for (let l = 0; l < waveLayers.length; l++) {
+          const layer = waveLayers[l];
           if (!layer) continue;
           ctx.beginPath();
           const steps = 64;
@@ -268,9 +320,10 @@ export function MusicVisualizer({
           ctx.stroke();
         }
       } else if (styleMode === "starfield_particles") {
-        const beat = playing
-          ? sampleSpectrumBand(4, 32, tSec, seed, volGain)
-          : 0.15;
+        const beat =
+          playing && volGain > 0
+            ? sampleSpectrumBand(4, 32, tSec, seed, volGain)
+            : 0.15;
         const prevBeat = levels[0] ?? 0;
         const smoothBeat = prevBeat + (beat - prevBeat) * 0.15;
         levels[0] = smoothBeat;
@@ -289,24 +342,14 @@ export function MusicVisualizer({
           const px = orb.x * width;
           const py = orb.y * height;
           const pulse = 1 + 0.45 * Math.sin(tSec * 2.4 + orb.phase) * smoothBeat;
-          const rad = orb.r * pulse;
+          const drawR = orb.r * pulse * 3.2;
 
-          const g = ctx.createRadialGradient(px, py, 0, px, py, rad * 3.2);
-          g.addColorStop(
-            0,
-            `rgba(255, 255, 255, ${(orb.alpha * (0.7 + smoothBeat * 0.6)).toFixed(2)})`,
-          );
-          g.addColorStop(
-            0.45,
-            `rgba(${ar}, ${ag}, ${ab}, ${(orb.alpha * 0.75).toFixed(2)})`,
-          );
-          g.addColorStop(1, `rgba(${ar}, ${ag}, ${ab}, 0)`);
-
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(px, py, rad * 3.2, 0, Math.PI * 2);
-          ctx.fill();
+          if (orbSprite) {
+            ctx.globalAlpha = Math.min(1, orb.alpha * (0.7 + smoothBeat * 0.6));
+            ctx.drawImage(orbSprite, px - drawR, py - drawR, drawR * 2, drawR * 2);
+          }
         }
+        ctx.globalAlpha = 1;
       } else if (styleMode === "retro_led") {
         const cols = barCount;
         const rows = 14;
@@ -316,9 +359,10 @@ export function MusicVisualizer({
         const segH = Math.max(3, (height * 0.82 - rowGap * rows) / rows);
 
         for (let c = 0; c < cols; c++) {
-          const target = playing
-            ? sampleSpectrumBand(c, cols, tSec, seed, volGain)
-            : 0;
+          const target =
+            playing && volGain > 0
+              ? sampleSpectrumBand(c, cols, tSec, seed, volGain)
+              : 0;
           const prev = levels[c] ?? 0;
           const level = prev + (target - prev) * (playing ? 0.24 : 0.1);
           levels[c] = level;
@@ -359,11 +403,29 @@ export function MusicVisualizer({
       }
     };
 
-    rafId = window.requestAnimationFrame(draw);
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!rafId) {
+        idleFrames = 0;
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(draw);
+    }
 
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
       ro.disconnect();
-      window.cancelAnimationFrame(rafId);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
     };
   }, [styleMode, accentColor, isPlaying, variant, getLivePositionMs]);
 

@@ -87,7 +87,7 @@ impl AppState {
         translation_service: Arc<TranslationService>,
     ) -> AppResult<Self> {
         let http_client = reqwest::Client::builder()
-            .user_agent("K2YouTubeMusic/0.2.0")
+            .user_agent("K2YouTubeMusic/0.2.1")
             .build()?;
 
         Ok(Self {
@@ -132,14 +132,17 @@ impl AppState {
             .map_err(|_| AppError::Config("Config mutex poisoned".to_string()))
     }
 
-    pub fn update_config(&self, next: AppConfig) -> AppResult<AppConfig> {
-        self.config_store.save(&next)?;
+    /// Atomically updates both in-memory config and `%APPDATA%/config.json` under the config lock,
+    /// returning `(previous, saved)` so callers only reapply OS side-effects that actually changed.
+    pub fn update_config(&self, next: AppConfig) -> AppResult<(AppConfig, AppConfig)> {
         let mut guard = self
             .config
             .lock()
             .map_err(|_| AppError::Config("Config mutex poisoned".to_string()))?;
+        let previous = guard.clone();
+        self.config_store.save(&next)?;
         *guard = next.clone();
-        Ok(next)
+        Ok((previous, next))
     }
 
     pub fn close_to_tray_enabled(&self) -> bool {

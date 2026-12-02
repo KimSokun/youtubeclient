@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Cast,
   Check,
@@ -34,8 +34,27 @@ export function DeviceConnectModal({
     setLoading(false);
   };
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     void loadDevices();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseRef.current();
+    };
+    const onDeviceChange = () => {
+      void loadDevices();
+    };
+    window.addEventListener("keydown", onKey);
+    navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      navigator.mediaDevices?.removeEventListener?.(
+        "devicechange",
+        onDeviceChange,
+      );
+    };
   }, []);
 
   const handleSelectDevice = async (device: AudioOutputDevice) => {

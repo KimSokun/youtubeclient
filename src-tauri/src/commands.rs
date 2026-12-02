@@ -1,5 +1,5 @@
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::config::AppConfig;
@@ -9,7 +9,6 @@ use crate::media_keys::{register_global_shortcuts, sync_smtc_snapshot};
 use crate::shell::{
     MAIN_WINDOW_LABEL, TITLEBAR_WEBVIEW_LABEL, YTM_WEBVIEW_LABEL, apply_overlay_panel,
     apply_vibrancy_mode, clear_ytm_cache, dispatch_playback_action, navigate_ytm,
-    set_webview_low_memory_mode,
 };
 use crate::state::{AppState, OverlayPanel, PlaybackAction, PlaybackSnapshot};
 use crate::theme::{ThemePalette, extract_palette_from_url};
@@ -26,9 +25,6 @@ pub fn window_minimize(app: AppHandle) -> AppResult<()> {
     let window = app
         .get_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| AppError::Shell("Main window not found".to_string()))?;
-    if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
-        set_webview_low_memory_mode(&ytm, true);
-    }
     window.minimize()?;
     Ok(())
 }
@@ -64,9 +60,6 @@ pub fn window_close(app: AppHandle, state: State<'_, AppState>) -> AppResult<()>
         .ok_or_else(|| AppError::Shell("Main window not found".to_string()))?;
 
     if state.close_to_tray_enabled() {
-        if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
-            set_webview_low_memory_mode(&ytm, true);
-        }
         window.hide()?;
     } else {
         app.exit(0);
@@ -92,31 +85,43 @@ pub fn get_config(state: State<'_, AppState>) -> AppResult<AppConfig> {
 #[tauri::command]
 pub fn save_config(
     app: AppHandle,
+    webview: Webview,
     state: State<'_, AppState>,
     config: AppConfig,
 ) -> AppResult<AppConfig> {
-    let saved = state.update_config(config)?;
+    let (prev, saved) = state.update_config(config)?;
 
-    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL)
+    if saved.appearance.vibrancy_effect != prev.appearance.vibrancy_effect
+        && let Some(window) = app.get_window(MAIN_WINDOW_LABEL)
         && let Err(err) = apply_vibrancy_mode(&window, saved.appearance.vibrancy_effect)
     {
-        eprintln!("[PulseYTM] Vibrancy update warning: {err}");
+        eprintln!("[K2YouTube Music] Vibrancy update warning: {err}");
     }
 
-    let autolaunch = app.autolaunch();
-    let autostart_res = if saved.general.launch_on_startup {
-        autolaunch.enable()
-    } else {
-        autolaunch.disable()
-    };
-    if let Err(err) = autostart_res {
-        eprintln!("[PulseYTM] Autostart toggle warning: {err}");
+    if saved.general.launch_on_startup != prev.general.launch_on_startup {
+        let autolaunch = app.autolaunch();
+        let autostart_res = if saved.general.launch_on_startup {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        if let Err(err) = autostart_res {
+            eprintln!("[K2YouTube Music] Autostart toggle warning: {err}");
+        }
     }
 
-    register_global_shortcuts(&app, &saved.shortcuts)?;
+    if saved.shortcuts != prev.shortcuts {
+        register_global_shortcuts(&app, &saved.shortcuts)?;
+    }
 
-    let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "config:updated", &saved);
-    let _ = app.emit_to(YTM_WEBVIEW_LABEL, "config:updated", &saved);
+    // Only notify the peer webview (avoid echoing stale config back to the caller during rapid slider drags)
+    let source_label = webview.label();
+    if source_label != TITLEBAR_WEBVIEW_LABEL {
+        let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "config:updated", &saved);
+    }
+    if source_label != YTM_WEBVIEW_LABEL {
+        let _ = app.emit_to(YTM_WEBVIEW_LABEL, "config:updated", &saved);
+    }
     Ok(saved)
 }
 
@@ -166,7 +171,7 @@ pub fn report_playback_snapshot(
     let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "playback:state", &snapshot);
 
     if let Err(err) = sync_smtc_snapshot(&app, &snapshot) {
-        eprintln!("[PulseYTM] SMTC sync warning: {err}");
+        eprintln!("[K2YouTube Music] SMTC sync warning: {err}");
     }
 
     if let Some(cover_url) = new_cover_url {
@@ -183,7 +188,7 @@ pub fn report_playback_snapshot(
                     let _ = app_handle.emit_to(YTM_WEBVIEW_LABEL, "theme:palette", &palette);
                 }
                 Err(err) => {
-                    eprintln!("[PulseYTM] Album art palette extraction warning: {err}");
+                    eprintln!("[K2YouTube Music] Album art palette extraction warning: {err}");
                 }
             }
         });
@@ -200,12 +205,15 @@ pub fn get_theme_palette(state: State<'_, AppState>) -> ThemePalette {
 #[tauri::command]
 pub fn save_custom_background(
     app: AppHandle,
+    webview: Webview,
     state: State<'_, AppState>,
     image_source: String,
 ) -> AppResult<()> {
     state.config_store().save_custom_background(&image_source)?;
-    let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", &image_source);
-    let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "theme:custom_bg", &image_source);
+    // Avoid serializing multi-megabyte data URLs back into the caller or unused titlebar webview
+    if webview.label() != YTM_WEBVIEW_LABEL {
+        let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", &image_source);
+    }
     Ok(())
 }
 
@@ -215,14 +223,15 @@ pub fn get_custom_background(state: State<'_, AppState>) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn clear_custom_background(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+pub fn clear_custom_background(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
     state.config_store().clear_custom_background()?;
-    let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", Option::<String>::None);
-    let _ = app.emit_to(
-        TITLEBAR_WEBVIEW_LABEL,
-        "theme:custom_bg",
-        Option::<String>::None,
-    );
+    if webview.label() != YTM_WEBVIEW_LABEL {
+        let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", Option::<String>::None);
+    }
     Ok(())
 }
 

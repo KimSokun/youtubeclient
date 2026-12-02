@@ -189,21 +189,50 @@ export async function listAudioOutputDevices(): Promise<AudioOutputDevice[]> {
 }
 
 export async function applyAudioOutputDevice(deviceId: string): Promise<boolean> {
+  const normalizedTarget = !deviceId || deviceId === "default" ? "" : deviceId;
   const mediaElements = document.querySelectorAll<HTMLMediaElement>(
     "video, audio",
   );
   let applied = false;
   for (const el of mediaElements) {
     if (typeof el.setSinkId === "function") {
+      const currentSink =
+        (el as HTMLMediaElement & { sinkId?: string }).sinkId ?? "";
+      const normalizedCurrent = currentSink === "default" ? "" : currentSink;
+      // Never redundantly call setSinkId when already bound to the target sink
+      // (avoids WASAPI audio dropouts/glitches on active playback).
+      if (normalizedCurrent === normalizedTarget) {
+        applied = true;
+        continue;
+      }
       try {
-        await el.setSinkId(deviceId || "default");
+        await el.setSinkId(normalizedTarget);
         applied = true;
       } catch {
-        // Ignore unavailable sink IDs
+        // Ignore unavailable sink IDs (e.g. disconnected Bluetooth headset)
       }
     }
   }
   return applied;
+}
+
+/**
+ * Automatically confirms YouTube Music's "Video paused. Continue watching?" idle dialog
+ * so background/system-tray music playback never drops or pauses by itself.
+ */
+function dismissYouTherePrompt(): void {
+  const prompt = document.querySelector<HTMLElement>(
+    "ytmusic-you-there-renderer",
+  );
+  if (!prompt) return;
+  const style = window.getComputedStyle(prompt);
+  if (style.display === "none" || style.visibility === "hidden") return;
+  const confirmBtn = prompt.querySelector<HTMLElement>(
+    "yt-button-renderer button, tp-yt-paper-button, #confirm-button button, button",
+  );
+  if (confirmBtn) {
+    confirmBtn.click();
+  }
 }
 
 export class YtmPlaybackBridge {
@@ -221,8 +250,11 @@ export class YtmPlaybackBridge {
   private lastSentAt = 0;
   private lastTrackSignature = "";
   private lastPlaying = false;
+  private lastVolume = 1;
+  private lastPromptCheckAt = 0;
   private attachedVideo: HTMLVideoElement | null = null;
   private syncTimer: number | null = null;
+  private mutationTimer: number | null = null;
   private observer: MutationObserver | null = null;
   private desiredAudioOutputId = "default";
   private onCastFallback: (() => void) | null = null;
@@ -240,9 +272,14 @@ export class YtmPlaybackBridge {
     // if WebView2 does not open a native Chromecast dialog within 220ms, open our Device Connect panel.
     document.addEventListener("click", this.handleDocumentClick, true);
 
+    // Coalesce high-frequency YouTube Polymer DOM mutations (50-300/s) into a single 250ms check
     this.observer = new MutationObserver(() => {
-      this.attachVideoIfPresent();
-      this.pollAndReport(false);
+      if (this.mutationTimer !== null) return;
+      this.mutationTimer = window.setTimeout(() => {
+        this.mutationTimer = null;
+        this.attachVideoIfPresent();
+        this.pollAndReport(false);
+      }, 250);
     });
 
     if (document.body) {
@@ -255,6 +292,11 @@ export class YtmPlaybackBridge {
 
     this.syncTimer = window.setInterval(() => {
       this.attachVideoIfPresent();
+      const now = performance.now();
+      if (now - this.lastPromptCheckAt >= 2000) {
+        this.lastPromptCheckAt = now;
+        dismissYouTherePrompt();
+      }
       this.pollAndReport(false);
     }, 400);
   }
@@ -265,14 +307,35 @@ export class YtmPlaybackBridge {
       window.clearInterval(this.syncTimer);
       this.syncTimer = null;
     }
+    if (this.mutationTimer !== null) {
+      window.clearTimeout(this.mutationTimer);
+      this.mutationTimer = null;
+    }
     if (this.observer) {
       this.observer.disconnect();
       this.observer = null;
     }
+    if (this.attachedVideo) {
+      for (const evt of [
+        "play",
+        "pause",
+        "seeked",
+        "loadedmetadata",
+        "durationchange",
+        "volumechange",
+      ]) {
+        this.attachedVideo.removeEventListener(evt, this.handleVideoEvent);
+      }
+      this.attachedVideo = null;
+    }
   }
 
   public setPreferredAudioOutput(deviceId: string): void {
-    this.desiredAudioOutputId = deviceId || "default";
+    const nextId = deviceId || "default";
+    if (nextId === this.desiredAudioOutputId) {
+      return;
+    }
+    this.desiredAudioOutputId = nextId;
     void applyAudioOutputDevice(this.desiredAudioOutputId);
   }
 
@@ -391,7 +454,7 @@ export class YtmPlaybackBridge {
       video && Number.isFinite(video.duration)
         ? Math.max(0, Math.round(video.duration * 1000))
         : 0;
-    const volume = video ? video.volume : 1;
+    const volume = video ? (video.muted ? 0 : video.volume) : 1;
 
     const snapshot: PlaybackSnapshot = {
       title: meta.title,
@@ -408,16 +471,24 @@ export class YtmPlaybackBridge {
     const now = performance.now();
     const trackChanged = sig !== this.lastTrackSignature;
     const playStateChanged = isPlaying !== this.lastPlaying;
+    const volumeChanged = Math.abs(volume - this.lastVolume) >= 0.02;
     const timeTickDue = isPlaying && now - this.lastSentAt >= 900;
 
     this.lastSnapshot = snapshot;
 
-    if (!force && !trackChanged && !playStateChanged && !timeTickDue) {
+    if (
+      !force &&
+      !trackChanged &&
+      !playStateChanged &&
+      !volumeChanged &&
+      !timeTickDue
+    ) {
       return;
     }
 
     this.lastTrackSignature = sig;
     this.lastPlaying = isPlaying;
+    this.lastVolume = volume;
     this.lastSentAt = now;
 
     for (const listener of this.listeners) {

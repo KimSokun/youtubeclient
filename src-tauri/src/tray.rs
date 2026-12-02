@@ -48,7 +48,7 @@ pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {
             {
                 let app = tray.app_handle();
                 if let Err(err) = toggle_main_window_visibility(app) {
-                    eprintln!("[PulseYTM] Tray click error: {err}");
+                    eprintln!("[K2YouTube Music] Tray click error: {err}");
                 }
             } else if let TrayIconEvent::DoubleClick {
                 button: MouseButton::Left,
@@ -57,7 +57,7 @@ pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {
             {
                 let app = tray.app_handle();
                 if let Err(err) = show_and_focus_main_window(app) {
-                    eprintln!("[PulseYTM] Tray double-click error: {err}");
+                    eprintln!("[K2YouTube Music] Tray double-click error: {err}");
                 }
             }
         })
@@ -76,7 +76,7 @@ pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {
             };
 
             if let Err(err) = result {
-                eprintln!("[PulseYTM] Tray menu action '{id}' failed: {err}");
+                eprintln!("[K2YouTube Music] Tray menu action '{id}' failed: {err}");
             }
         })
         .build(app)?;
