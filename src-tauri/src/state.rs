@@ -1,10 +1,12 @@
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use souvlaki::MediaControls;
 
 use crate::config::{AppConfig, ConfigStore};
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::lyrics::LyricsService;
 use crate::theme::{PaletteCache, ThemePalette};
 use crate::translate::TranslationService;
@@ -32,7 +34,10 @@ pub enum PlaybackAction {
     Previous,
     Stop,
     SeekMs(u64),
+    SeekRelativeMs(i64),
     SetVolume(f64),
+    AdjustVolume(f64),
+    ToggleMute,
 }
 
 /// Real-time playback state snapshot synchronized between YouTube Music, Rust, SMTC, and UI.
@@ -65,13 +70,17 @@ impl Default for PlaybackSnapshot {
 }
 
 /// Thread-safe backend application state managed by Tauri.
+/// Uses `RwLock` for low-contention concurrent reads and a dedicated save mutex to serialize
+/// disk config writes without ever blocking readers.
 pub struct AppState {
-    config: Mutex<AppConfig>,
+    config: RwLock<AppConfig>,
+    config_write_lock: Mutex<()>,
     config_store: Arc<ConfigStore>,
-    active_panel: Mutex<OverlayPanel>,
-    playback: Mutex<PlaybackSnapshot>,
-    palette: Mutex<ThemePalette>,
+    active_panel: RwLock<OverlayPanel>,
+    playback: RwLock<PlaybackSnapshot>,
+    palette: RwLock<ThemePalette>,
     last_cover_url: Mutex<Option<String>>,
+    palette_generation: AtomicU64,
     palette_cache: Arc<PaletteCache>,
     http_client: reqwest::Client,
     lyrics_service: Arc<LyricsService>,
@@ -86,17 +95,26 @@ impl AppState {
         lyrics_service: Arc<LyricsService>,
         translation_service: Arc<TranslationService>,
     ) -> AppResult<Self> {
+        // Tuned persistent connection pool with warm TLS reuse across LRCLIB, Translate & album art.
         let http_client = reqwest::Client::builder()
-            .user_agent("K2YouTubeMusic/0.2.1")
+            .user_agent("K2YouTubeMusic/0.2.2")
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(12))
+            .pool_max_idle_per_host(6)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(30))
+            .tcp_nodelay(true)
             .build()?;
 
         Ok(Self {
-            config: Mutex::new(config),
+            config: RwLock::new(config.sanitized()),
+            config_write_lock: Mutex::new(()),
             config_store,
-            active_panel: Mutex::new(OverlayPanel::None),
-            playback: Mutex::new(PlaybackSnapshot::default()),
-            palette: Mutex::new(ThemePalette::default()),
+            active_panel: RwLock::new(OverlayPanel::None),
+            playback: RwLock::new(PlaybackSnapshot::default()),
+            palette: RwLock::new(ThemePalette::default()),
             last_cover_url: Mutex::new(None),
+            palette_generation: AtomicU64::new(0),
             palette_cache: Arc::new(PaletteCache::new()),
             http_client,
             lyrics_service,
@@ -126,44 +144,51 @@ impl AppState {
     }
 
     pub fn config_snapshot(&self) -> AppResult<AppConfig> {
-        self.config
-            .lock()
-            .map(|guard| guard.clone())
-            .map_err(|_| AppError::Config("Config mutex poisoned".to_string()))
+        let guard = self
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok(guard.clone())
     }
 
-    /// Atomically updates both in-memory config and `%APPDATA%/config.json` under the config lock,
-    /// returning `(previous, saved)` so callers only reapply OS side-effects that actually changed.
+    /// Serializes disk persistence via `config_write_lock` without holding the `RwLock` across
+    /// disk I/O so readers never stall while returning `(previous, sanitized_saved)`.
     pub fn update_config(&self, next: AppConfig) -> AppResult<(AppConfig, AppConfig)> {
+        let _write_guard = self
+            .config_write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sanitized = next.sanitized();
+        self.config_store.save(&sanitized)?;
         let mut guard = self
             .config
-            .lock()
-            .map_err(|_| AppError::Config("Config mutex poisoned".to_string()))?;
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous = guard.clone();
-        self.config_store.save(&next)?;
-        *guard = next.clone();
-        Ok((previous, next))
+        *guard = sanitized.clone();
+        Ok((previous, sanitized))
     }
 
     pub fn close_to_tray_enabled(&self) -> bool {
         self.config
-            .lock()
-            .map(|guard| guard.general.close_to_tray)
-            .unwrap_or(true)
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .general
+            .close_to_tray
     }
 
     pub fn active_panel(&self) -> OverlayPanel {
-        self.active_panel
-            .lock()
-            .map(|guard| *guard)
-            .unwrap_or(OverlayPanel::None)
+        *self
+            .active_panel
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn set_active_panel(&self, panel: OverlayPanel) -> AppResult<()> {
         let mut guard = self
             .active_panel
-            .lock()
-            .map_err(|_| AppError::Shell("Panel mutex poisoned".to_string()))?;
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = panel;
         Ok(())
     }
@@ -172,7 +197,7 @@ impl AppState {
         let mut guard = self
             .media_controls
             .lock()
-            .map_err(|_| AppError::MediaControls("Media controls mutex poisoned".to_string()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = Some(controls);
         Ok(())
     }
@@ -184,22 +209,26 @@ impl AppState {
         let mut guard = self
             .media_controls
             .lock()
-            .map_err(|_| AppError::MediaControls("Media controls mutex poisoned".to_string()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(controls) = guard.as_mut() {
             f(controls)?;
         }
         Ok(())
     }
 
-    pub fn update_playback(&self, snapshot: PlaybackSnapshot) -> AppResult<Option<String>> {
+    /// Updates playback snapshot and, if album artwork changed, advances the monotonic
+    /// `palette_generation` and returns `Some((generation, new_cover_url))` so stale
+    /// background palette tasks from skipped tracks can never overwrite the active track's colors.
+    pub fn update_playback(&self, snapshot: PlaybackSnapshot) -> AppResult<Option<(u64, String)>> {
         let new_cover = {
             let mut last = self
                 .last_cover_url
                 .lock()
-                .map_err(|_| AppError::Shell("Cover mutex poisoned".to_string()))?;
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if *last != snapshot.cover_url {
                 *last = snapshot.cover_url.clone();
-                snapshot.cover_url.clone()
+                let generation = self.palette_generation.fetch_add(1, Ordering::AcqRel) + 1;
+                snapshot.cover_url.clone().map(|url| (generation, url))
             } else {
                 None
             }
@@ -207,32 +236,36 @@ impl AppState {
 
         let mut guard = self
             .playback
-            .lock()
-            .map_err(|_| AppError::Shell("Playback mutex poisoned".to_string()))?;
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = snapshot;
         Ok(new_cover)
     }
 
+    pub fn is_palette_generation_current(&self, generation: u64) -> bool {
+        self.palette_generation.load(Ordering::Acquire) == generation
+    }
+
     pub fn playback_snapshot(&self) -> PlaybackSnapshot {
         self.playback
-            .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or_default()
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub fn set_palette(&self, palette: ThemePalette) -> AppResult<()> {
         let mut guard = self
             .palette
-            .lock()
-            .map_err(|_| AppError::Shell("Palette mutex poisoned".to_string()))?;
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = palette;
         Ok(())
     }
 
     pub fn palette_snapshot(&self) -> ThemePalette {
         self.palette
-            .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or_default()
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }

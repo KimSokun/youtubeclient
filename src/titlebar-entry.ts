@@ -1,15 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { isRepeatableShortcut, matchInAppShortcut } from "./shortcuts";
 import {
   TITLEBAR_CSS,
   createNativeTitlebar,
   nextThemeMode,
 } from "./titlebar-dom";
-import type {
-  AppConfig,
-  OverlayPanel,
-  PlaybackSnapshot,
-  ThemePalette,
+import {
+  DEFAULT_CONFIG,
+  type AppConfig,
+  type OverlayPanel,
+  type PlaybackSnapshot,
+  type ThemePalette,
 } from "./types/ipc";
 
 const style = document.createElement("style");
@@ -88,6 +90,93 @@ const titlebar = createNativeTitlebar(
 
 window.addEventListener("pagehide", flushThemeSave);
 window.addEventListener("beforeunload", flushThemeSave);
+
+// Forward in-app keyboard shortcuts (Space, M, L, arrows, Ctrl+,) even when Titlebar has focus
+window.addEventListener(
+  "keydown",
+  (e: KeyboardEvent) => {
+    if (e.key === "Escape" && activePanel !== "none") {
+      e.preventDefault();
+      activePanel = "none";
+      titlebar.setActivePanel("none");
+      void invoke("set_overlay_panel", { panel: "none" }).catch(() => {});
+      return;
+    }
+
+    const shortcuts = (currentConfig ?? DEFAULT_CONFIG).shortcuts;
+    const action = matchInAppShortcut(e, shortcuts);
+    if (!action) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    if (e.repeat && !isRepeatableShortcut(action)) {
+      return;
+    }
+
+    switch (action) {
+      case "app_play_pause":
+        void invoke("control_playback", {
+          command: { action: "play_pause" },
+        }).catch(() => {});
+        break;
+      case "app_next_track":
+        void invoke("control_playback", {
+          command: { action: "next" },
+        }).catch(() => {});
+        break;
+      case "app_previous_track":
+        void invoke("control_playback", {
+          command: { action: "previous" },
+        }).catch(() => {});
+        break;
+      case "app_seek_forward":
+        void invoke("control_playback", {
+          command: { action: "seek_relative_ms", value: 5000 },
+        }).catch(() => {});
+        break;
+      case "app_seek_backward":
+        void invoke("control_playback", {
+          command: { action: "seek_relative_ms", value: -5000 },
+        }).catch(() => {});
+        break;
+      case "app_volume_up":
+        void invoke("control_playback", {
+          command: { action: "adjust_volume", value: 0.05 },
+        }).catch(() => {});
+        break;
+      case "app_volume_down":
+        void invoke("control_playback", {
+          command: { action: "adjust_volume", value: -0.05 },
+        }).catch(() => {});
+        break;
+      case "app_toggle_mute":
+        void invoke("control_playback", {
+          command: { action: "toggle_mute" },
+        }).catch(() => {});
+        break;
+      case "app_toggle_lyrics": {
+        const next: OverlayPanel =
+          activePanel === "lyrics_full" || activePanel === "lyrics_split"
+            ? "none"
+            : "lyrics_full";
+        activePanel = next;
+        titlebar.setActivePanel(next);
+        void invoke("set_overlay_panel", { panel: next }).catch(() => {});
+        break;
+      }
+      case "app_open_settings": {
+        const next: OverlayPanel =
+          activePanel === "settings" ? "none" : "settings";
+        activePanel = next;
+        titlebar.setActivePanel(next);
+        void invoke("set_overlay_panel", { panel: next }).catch(() => {});
+        break;
+      }
+    }
+  },
+  true,
+);
 
 void invoke<AppConfig>("get_config")
   .then((cfg) => {

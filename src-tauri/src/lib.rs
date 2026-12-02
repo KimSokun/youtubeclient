@@ -41,6 +41,8 @@ pub fn run() {
             let config = config_store.load_or_default()?;
             let lyrics_service = Arc::new(LyricsService::from_app(app_handle)?);
             let translation_service = Arc::new(TranslationService::from_app(app_handle)?);
+            lyrics_service.spawn_cache_pruner();
+            translation_service.spawn_cache_pruner();
 
             let state = AppState::new(
                 config.clone(),

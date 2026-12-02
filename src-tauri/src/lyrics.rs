@@ -1,8 +1,11 @@
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -10,6 +13,10 @@ use tauri::{AppHandle, Manager};
 use crate::error::{AppError, AppResult};
 
 static JSON_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+const MAX_LYRICS_MEM_ENTRIES: usize = 64;
+const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(120);
+pub const MAX_DISK_CACHE_FILES: usize = 400;
 
 /// Bump cache namespace when matching/validation logic improves so previously poisoned
 /// cache entries (e.g. broken late-starting LRCLIB records) refresh automatically.
@@ -117,17 +124,7 @@ impl LyricsProvider for LrcLibProvider {
                     exact_params.push(("duration", duration_sec.as_str()));
                 }
 
-                let resp = client
-                    .get("https://lrclib.net/api/get")
-                    .header("User-Agent", "K2YouTubeMusic/0.2.1 (https://music.youtube.com)")
-                    .query(&exact_params)
-                    .timeout(std::time::Duration::from_secs(8))
-                    .send()
-                    .await;
-
-                if let Ok(r) = resp
-                    && r.status().is_success()
-                    && let Ok(item) = r.json::<LrcLibResponse>().await
+                if let Ok(Some(item)) = fetch_lrclib_exact_with_retry(client, &exact_params).await
                     && let Some(doc) = convert_lrclib_item(&track_key, self.name(), &item)
                 {
                     if doc.instrumental || (doc.synced && is_synced_timing_sane(&doc.lines, query.duration_ms)) {
@@ -173,22 +170,64 @@ impl LyricsProvider for LrcLibProvider {
     }
 }
 
+async fn fetch_lrclib_exact_with_retry(
+    client: &reqwest::Client,
+    params: &[(&str, &str)],
+) -> AppResult<Option<LrcLibResponse>> {
+    for attempt in 0..2u8 {
+        let resp = client
+            .get("https://lrclib.net/api/get")
+            .header("User-Agent", "K2YouTubeMusic/0.2.2 (https://music.youtube.com)")
+            .query(params)
+            .timeout(Duration::from_secs(7))
+            .send()
+            .await;
+
+        match resp {
+            Ok(r) if r.status().is_success() => {
+                return Ok(r.json::<LrcLibResponse>().await.ok());
+            }
+            Ok(r) if r.status().as_u16() == 404 => return Ok(None),
+            Ok(r) if r.status().is_server_error() && attempt == 0 => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            Err(_) if attempt == 0 => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 async fn search_lrclib(
     client: &reqwest::Client,
     q: &str,
 ) -> AppResult<Vec<LrcLibResponse>> {
-    let resp = client
-        .get("https://lrclib.net/api/search")
-        .header("User-Agent", "K2YouTubeMusic/0.2.1 (https://music.youtube.com)")
-        .query(&[("q", q)])
-        .timeout(std::time::Duration::from_secs(8))
-        .send()
-        .await?;
+    for attempt in 0..2u8 {
+        let resp = client
+            .get("https://lrclib.net/api/search")
+            .header("User-Agent", "K2YouTubeMusic/0.2.2 (https://music.youtube.com)")
+            .query(&[("q", q)])
+            .timeout(Duration::from_secs(7))
+            .send()
+            .await;
 
-    if !resp.status().is_success() {
-        return Ok(Vec::new());
+        match resp {
+            Ok(r) if r.status().is_success() => {
+                return Ok(r.json::<Vec<LrcLibResponse>>().await?);
+            }
+            Ok(r) if r.status().is_server_error() && attempt == 0 => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            Err(_) if attempt == 0 => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            Ok(_) => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        }
     }
-    Ok(resp.json::<Vec<LrcLibResponse>>().await?)
+    Ok(Vec::new())
 }
 
 /// Rejects corrupted/truncated LRC files where synced lines start past the midpoint of a normal track
@@ -440,9 +479,16 @@ fn convert_lrclib_item(
     None
 }
 
-/// Manages pluggable lyrics providers and local `%APPDATA%` JSON caching.
+struct LyricsMemCache {
+    entries: HashMap<String, LyricsDocument>,
+    order: VecDeque<String>,
+    misses: HashMap<String, Instant>,
+}
+
+/// Manages pluggable lyrics providers, bounded in-memory LRU caching, and non-blocking `%APPDATA%` JSON caching.
 pub struct LyricsService {
     cache_dir: PathBuf,
+    mem_cache: Mutex<LyricsMemCache>,
     providers: Vec<Box<dyn LyricsProvider>>,
 }
 
@@ -458,8 +504,69 @@ impl LyricsService {
 
         Ok(Self {
             cache_dir: dir,
+            mem_cache: Mutex::new(LyricsMemCache {
+                entries: HashMap::new(),
+                order: VecDeque::new(),
+                misses: HashMap::new(),
+            }),
             providers: vec![Box::new(LrcLibProvider)],
         })
+    }
+
+    pub fn spawn_cache_pruner(&self) {
+        let dir = self.cache_dir.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            prune_cache_dir(&dir, MAX_DISK_CACHE_FILES);
+        });
+    }
+
+    fn get_mem_cached(&self, key: &str) -> Option<Option<LyricsDocument>> {
+        let mut guard = self
+            .mem_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(doc) = guard.entries.get(key).cloned() {
+            if let Some(pos) = guard.order.iter().position(|k| k == key) {
+                guard.order.remove(pos);
+            }
+            guard.order.push_back(key.to_string());
+            return Some(Some(doc));
+        }
+        if let Some(&missed_at) = guard.misses.get(key) {
+            if missed_at.elapsed() < NEGATIVE_CACHE_TTL {
+                return Some(None);
+            }
+            guard.misses.remove(key);
+        }
+        None
+    }
+
+    fn insert_mem_cached(&self, key: String, doc: LyricsDocument) {
+        let mut guard = self
+            .mem_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.misses.remove(&key);
+        if let Some(pos) = guard.order.iter().position(|k| k == &key) {
+            guard.order.remove(pos);
+        } else if guard.entries.len() >= MAX_LYRICS_MEM_ENTRIES
+            && let Some(oldest) = guard.order.pop_front()
+        {
+            guard.entries.remove(&oldest);
+        }
+        guard.order.push_back(key.clone());
+        guard.entries.insert(key, doc);
+    }
+
+    fn record_miss(&self, key: String) {
+        let mut guard = self
+            .mem_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.misses.len() >= 128 {
+            guard.misses.retain(|_, t| t.elapsed() < NEGATIVE_CACHE_TTL);
+        }
+        guard.misses.insert(key, Instant::now());
     }
 
     pub async fn fetch_or_cached(
@@ -475,23 +582,67 @@ impl LyricsService {
 
         let track_key = build_track_key(&clean_title, &clean_artist);
         let versioned_key = format!("{CACHE_SCHEMA_VERSION}::{track_key}");
+
+        // Tier 1: Instant 0ms in-memory LRU cache
+        if !query.force_refresh
+            && let Some(hit) = self.get_mem_cached(&versioned_key)
+        {
+            match hit {
+                Some(doc)
+                    if !doc.synced
+                        || doc.instrumental
+                        || is_synced_timing_sane(&doc.lines, query.duration_ms) =>
+                {
+                    return Ok(Some(doc));
+                }
+                None => return Ok(None),
+                _ => {}
+            }
+        }
+
         let cache_file = self
             .cache_dir
             .join(format!("{}.json", fnv1a_hex(&versioned_key)));
 
-        if !query.force_refresh
-            && cache_file.exists()
-            && let Ok(raw) = fs::read_to_string(&cache_file)
-            && let Ok(doc) = serde_json::from_str::<LyricsDocument>(&raw)
-            && (!doc.synced || doc.instrumental || is_synced_timing_sane(&doc.lines, query.duration_ms))
-        {
-            return Ok(Some(doc));
+        // Tier 2: Non-blocking disk cache lookup via `spawn_blocking`
+        if !query.force_refresh {
+            let path_clone = cache_file.clone();
+            let duration_ms = query.duration_ms;
+            let disk_hit = tokio::task::spawn_blocking(move || {
+                if !path_clone.exists() {
+                    return None;
+                }
+                let raw = fs::read_to_string(&path_clone).ok()?;
+                let doc = serde_json::from_str::<LyricsDocument>(&raw).ok()?;
+                if !doc.synced
+                    || doc.instrumental
+                    || is_synced_timing_sane(&doc.lines, duration_ms)
+                {
+                    Some(doc)
+                } else {
+                    None
+                }
+            })
+            .await
+            .ok()
+            .flatten();
+
+            if let Some(doc) = disk_hit {
+                self.insert_mem_cached(versioned_key, doc.clone());
+                return Ok(Some(doc));
+            }
         }
 
+        // Tier 3: Remote provider fetch with transient retry
         for provider in &self.providers {
             match provider.fetch(client, query).await {
                 Ok(Some(doc)) => {
-                    let _ = save_json_atomic(&cache_file, &doc);
+                    self.insert_mem_cached(versioned_key, doc.clone());
+                    let path_clone = cache_file.clone();
+                    let doc_clone = doc.clone();
+                    drop(tokio::task::spawn_blocking(move || {
+                        let _ = save_json_atomic(&path_clone, &doc_clone);
+                    }));
                     return Ok(Some(doc));
                 }
                 Ok(None) => continue,
@@ -504,6 +655,7 @@ impl LyricsService {
             }
         }
 
+        self.record_miss(versioned_key);
         Ok(None)
     }
 }
@@ -762,6 +914,41 @@ pub fn save_json_atomic<T: Serialize>(path: &PathBuf, value: &T) -> AppResult<()
     Ok(())
 }
 
+/// Bounds a disk cache directory to `max_files` by removing the oldest `.json` entries first,
+/// and cleans up any orphaned `.tmp` files left from interrupted writes.
+pub fn prune_cache_dir(dir: &PathBuf, max_files: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut json_files: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if ext == "tmp" {
+            let _ = fs::remove_file(&path);
+            continue;
+        }
+        if ext == "json" {
+            let modified = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            json_files.push((modified, path));
+        }
+    }
+    if json_files.len() <= max_files {
+        return;
+    }
+    json_files.sort_by_key(|(mtime, _)| *mtime);
+    let to_remove = json_files.len().saturating_sub(max_files);
+    for (_, path) in json_files.into_iter().take(to_remove) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -804,6 +991,34 @@ mod tests {
             clean_artist_name("The Weeknd, JENNIE & Lily-Rose Depp"),
             "The Weeknd"
         );
+    }
+
+    #[test]
+    fn prune_cache_dir_removes_orphan_tmp_and_caps_json_count() -> AppResult<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "k2ytm_prune_test_{}",
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("orphan.tmp"), "partial")?;
+        for i in 0..6 {
+            fs::write(dir.join(format!("item_{i}.json")), "{}")?;
+        }
+
+        prune_cache_dir(&dir, 3);
+
+        assert!(!dir.join("orphan.tmp").exists());
+        let remaining = fs::read_dir(&dir)?
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+            .count();
+        assert_eq!(remaining, 3);
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

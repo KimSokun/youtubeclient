@@ -82,6 +82,16 @@ export interface ShortcutSettings {
   next_track: string;
   previous_track: string;
   toggle_lyrics: string;
+  app_play_pause: string;
+  app_next_track: string;
+  app_previous_track: string;
+  app_seek_forward: string;
+  app_seek_backward: string;
+  app_volume_up: string;
+  app_volume_down: string;
+  app_toggle_mute: string;
+  app_toggle_lyrics: string;
+  app_open_settings: string;
 }
 
 export interface AppConfig {
@@ -110,7 +120,10 @@ export type PlaybackAction =
   | { action: "previous" }
   | { action: "stop" }
   | { action: "seek_ms"; value: number }
-  | { action: "set_volume"; value: number };
+  | { action: "seek_relative_ms"; value: number }
+  | { action: "set_volume"; value: number }
+  | { action: "adjust_volume"; value: number }
+  | { action: "toggle_mute" };
 
 export interface ThemePalette {
   source_url: string | null;
@@ -195,6 +208,16 @@ export const DEFAULT_CONFIG: AppConfig = {
     next_track: "MediaTrackNext",
     previous_track: "MediaTrackPrevious",
     toggle_lyrics: "Ctrl+Shift+L",
+    app_play_pause: "Space",
+    app_next_track: "Ctrl+ArrowRight",
+    app_previous_track: "Ctrl+ArrowLeft",
+    app_seek_forward: "ArrowRight",
+    app_seek_backward: "ArrowLeft",
+    app_volume_up: "Ctrl+ArrowUp",
+    app_volume_down: "Ctrl+ArrowDown",
+    app_toggle_mute: "M",
+    app_toggle_lyrics: "L",
+    app_open_settings: "Ctrl+,",
   },
 };
 

@@ -12,6 +12,7 @@ use crate::shell::{
 };
 use crate::state::{AppState, OverlayPanel, PlaybackAction, PlaybackSnapshot};
 use crate::theme::{ThemePalette, extract_palette_from_url};
+use crate::tray::sync_tray_tooltip;
 
 #[derive(Debug, Serialize)]
 pub struct AccountInfo {
@@ -110,7 +111,7 @@ pub fn save_config(
         }
     }
 
-    if saved.shortcuts != prev.shortcuts {
+    if saved.shortcuts.global_bindings_differ(&prev.shortcuts) {
         register_global_shortcuts(&app, &saved.shortcuts)?;
     }
 
@@ -167,14 +168,15 @@ pub fn report_playback_snapshot(
     state: State<'_, AppState>,
     snapshot: PlaybackSnapshot,
 ) -> AppResult<()> {
-    let new_cover_url = state.update_playback(snapshot.clone())?;
+    let new_cover = state.update_playback(snapshot.clone())?;
     let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "playback:state", &snapshot);
+    sync_tray_tooltip(&app, &snapshot);
 
     if let Err(err) = sync_smtc_snapshot(&app, &snapshot) {
         eprintln!("[K2YouTube Music] SMTC sync warning: {err}");
     }
 
-    if let Some(cover_url) = new_cover_url {
+    if let Some((generation, cover_url)) = new_cover {
         let client = state.http_client();
         let cache = state.palette_cache();
         let app_handle = app.clone();
@@ -182,6 +184,10 @@ pub fn report_playback_snapshot(
             match extract_palette_from_url(&client, &cache, &cover_url).await {
                 Ok(palette) => {
                     if let Some(st) = app_handle.try_state::<AppState>() {
+                        // Discard stale artwork downloads if the user already skipped to a newer song
+                        if !st.is_palette_generation_current(generation) {
+                            return;
+                        }
                         let _ = st.set_palette(palette.clone());
                     }
                     let _ = app_handle.emit_to(TITLEBAR_WEBVIEW_LABEL, "theme:palette", &palette);
@@ -203,32 +209,47 @@ pub fn get_theme_palette(state: State<'_, AppState>) -> ThemePalette {
 }
 
 #[tauri::command]
-pub fn save_custom_background(
+pub async fn save_custom_background(
     app: AppHandle,
     webview: Webview,
     state: State<'_, AppState>,
     image_source: String,
 ) -> AppResult<()> {
-    state.config_store().save_custom_background(&image_source)?;
+    let store = state.config_store();
+    let emit_needed = webview.label() != YTM_WEBVIEW_LABEL;
+    let image_for_disk = image_source.clone();
+
+    tokio::task::spawn_blocking(move || store.save_custom_background(&image_for_disk))
+        .await
+        .map_err(|e| AppError::Config(format!("Background save worker interrupted: {e}")))??;
+
     // Avoid serializing multi-megabyte data URLs back into the caller or unused titlebar webview
-    if webview.label() != YTM_WEBVIEW_LABEL {
+    if emit_needed {
         let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", &image_source);
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_custom_background(state: State<'_, AppState>) -> Option<String> {
-    state.config_store().load_custom_background()
+pub async fn get_custom_background(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    let store = state.config_store();
+    let bg = tokio::task::spawn_blocking(move || store.load_custom_background())
+        .await
+        .map_err(|e| AppError::Config(format!("Background load worker interrupted: {e}")))?;
+    Ok(bg)
 }
 
 #[tauri::command]
-pub fn clear_custom_background(
+pub async fn clear_custom_background(
     app: AppHandle,
     webview: Webview,
     state: State<'_, AppState>,
 ) -> AppResult<()> {
-    state.config_store().clear_custom_background()?;
+    let store = state.config_store();
+    tokio::task::spawn_blocking(move || store.clear_custom_background())
+        .await
+        .map_err(|e| AppError::Config(format!("Background clear worker interrupted: {e}")))??;
+
     if webview.label() != YTM_WEBVIEW_LABEL {
         let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", Option::<String>::None);
     }

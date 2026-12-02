@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use image::imageops::FilterType;
@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
-const MAX_PALETTE_CACHE_ENTRIES: usize = 64;
+const MAX_PALETTE_CACHE_ENTRIES: usize = 96;
+const MAX_ARTWORK_DOWNLOAD_BYTES: usize = 4 * 1024 * 1024; // 4 MB safety cap
 
 /// Dynamic color palette extracted from the active track's album artwork.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,36 +31,58 @@ impl Default for ThemePalette {
     }
 }
 
-/// Bounded in-memory palette cache preventing redundant album-art downloads and memory growth.
+struct PaletteLruInner {
+    map: HashMap<String, ThemePalette>,
+    order: VecDeque<String>,
+}
+
+/// Bounded LRU in-memory palette cache preventing redundant album-art downloads and memory growth.
 pub struct PaletteCache {
-    entries: Mutex<HashMap<String, ThemePalette>>,
+    inner: Mutex<PaletteLruInner>,
 }
 
 impl PaletteCache {
     pub fn new() -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
+            inner: Mutex::new(PaletteLruInner {
+                map: HashMap::new(),
+                order: VecDeque::new(),
+            }),
         }
     }
 
     pub fn get(&self, url: &str) -> Option<ThemePalette> {
-        self.entries
+        let mut guard = self
+            .inner
             .lock()
-            .ok()
-            .and_then(|guard| guard.get(url).cloned())
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let val = guard.map.get(url).cloned()?;
+        if let Some(pos) = guard.order.iter().position(|k| k == url) {
+            guard.order.remove(pos);
+        }
+        guard.order.push_back(url.to_string());
+        Some(val)
     }
 
     pub fn insert(&self, url: String, palette: ThemePalette) {
-        if let Ok(mut guard) = self.entries.lock() {
-            if guard.len() >= MAX_PALETTE_CACHE_ENTRIES {
-                guard.clear();
-            }
-            guard.insert(url, palette);
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(pos) = guard.order.iter().position(|k| k == &url) {
+            guard.order.remove(pos);
+        } else if guard.map.len() >= MAX_PALETTE_CACHE_ENTRIES
+            && let Some(oldest) = guard.order.pop_front()
+        {
+            guard.map.remove(&oldest);
         }
+        guard.order.push_back(url.clone());
+        guard.map.insert(url, palette);
     }
 }
 
-/// Downloads an album art thumbnail and extracts a harmonized dark-glass & accent palette.
+/// Downloads an album art thumbnail (with a 4 MB safety cap) and extracts a harmonized dark-glass
+/// & accent palette off the async runtime via `spawn_blocking`.
 pub async fn extract_palette_from_url(
     client: &reqwest::Client,
     cache: &PaletteCache,
@@ -74,16 +97,31 @@ pub async fn extract_palette_from_url(
         return Ok(ThemePalette::default());
     }
 
-    let bytes = client
+    let response = client
         .get(parsed)
         .timeout(std::time::Duration::from_secs(6))
         .send()
         .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
+        .error_for_status()?;
 
-    let palette = extract_palette_from_bytes(&bytes, Some(url.to_string()))?;
+    if let Some(len) = response.content_length()
+        && len as usize > MAX_ARTWORK_DOWNLOAD_BYTES
+    {
+        return Ok(ThemePalette::default());
+    }
+
+    let bytes = response.bytes().await?;
+    if bytes.len() > MAX_ARTWORK_DOWNLOAD_BYTES {
+        return Ok(ThemePalette::default());
+    }
+
+    let owned_url = url.to_string();
+    let palette = tokio::task::spawn_blocking(move || {
+        extract_palette_from_bytes(&bytes, Some(owned_url))
+    })
+    .await
+    .map_err(|e| AppError::Image(format!("Palette worker interrupted: {e}")))??;
+
     cache.insert(url.to_string(), palette.clone());
     Ok(palette)
 }
@@ -202,5 +240,24 @@ mod tests {
         assert!(palette.bg_primary.starts_with("rgba("));
         assert_ne!(palette.accent_color, "#f43f5e");
         Ok(())
+    }
+
+    #[test]
+    fn lru_cache_evicts_least_recently_used_entry() {
+        let cache = PaletteCache::new();
+        for i in 0..MAX_PALETTE_CACHE_ENTRIES {
+            let p = ThemePalette {
+                accent_color: format!("#{i:06x}"),
+                ..Default::default()
+            };
+            cache.insert(format!("https://img/{i}"), p);
+        }
+        // Promote entry 0 as most-recently-used before triggering eviction
+        assert!(cache.get("https://img/0").is_some());
+
+        cache.insert("https://img/new".to_string(), ThemePalette::default());
+        assert!(cache.get("https://img/0").is_some());
+        assert!(cache.get("https://img/1").is_none());
+        assert!(cache.get("https://img/new").is_some());
     }
 }

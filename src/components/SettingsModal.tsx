@@ -30,6 +30,11 @@ import {
   type VibrancyMode,
   type VisualizerStyleMode,
 } from "../types/ipc";
+import {
+  formatAcceleratorLabel,
+  formatKeyEventToAccelerator,
+  isSafeGlobalAccelerator,
+} from "../shortcuts";
 import { applyAudioOutputDevice, listAudioOutputDevices } from "../ytm-bridge";
 
 type SettingsTab =
@@ -284,27 +289,40 @@ function compressImageFileToDataUrl(file: File): Promise<string> {
   });
 }
 
-function formatKeyEventToAccelerator(e: KeyboardEvent): string | null {
-  const key = e.key;
-  if (["Control", "Shift", "Alt", "Meta"].includes(key)) {
-    return null;
-  }
+const GLOBAL_SHORTCUT_FIELDS = new Set<keyof ShortcutSettings>([
+  "play_pause",
+  "next_track",
+  "previous_track",
+  "toggle_lyrics",
+]);
 
-  const parts: string[] = [];
-  if (e.ctrlKey) parts.push("Ctrl");
-  if (e.altKey) parts.push("Alt");
-  if (e.shiftKey) parts.push("Shift");
+const IN_APP_SHORTCUT_ROWS: ReadonlyArray<
+  readonly [keyof ShortcutSettings, string, string]
+> = [
+  [
+    "app_play_pause",
+    "Play / Pause",
+    "Pause or resume music anywhere in K2YouTube Music",
+  ],
+  ["app_next_track", "Next Track", "Skip to the next song in queue"],
+  ["app_previous_track", "Previous Track", "Return to the previous song"],
+  ["app_seek_forward", "Seek Forward (+5s)", "Jump forward 5 seconds"],
+  ["app_seek_backward", "Seek Backward (-5s)", "Rewind 5 seconds"],
+  ["app_volume_up", "Volume Up (+5%)", "Increase playback volume"],
+  ["app_volume_down", "Volume Down (-5%)", "Decrease playback volume"],
+  ["app_toggle_mute", "Mute / Unmute", "Toggle audio mute instantly"],
+  ["app_toggle_lyrics", "Toggle Lyrics", "Open or close full-screen lyrics"],
+  ["app_open_settings", "Open Settings", "Open or close the Settings panel"],
+];
 
-  let normalized = key;
-  if (key.length === 1) {
-    normalized = key.toUpperCase();
-  } else if (key === " ") {
-    normalized = "Space";
-  }
-
-  parts.push(normalized);
-  return parts.join("+");
-}
+const GLOBAL_SHORTCUT_ROWS: ReadonlyArray<
+  readonly [keyof ShortcutSettings, string, string]
+> = [
+  ["play_pause", "Global Play / Pause", "Works even when minimized or in other apps"],
+  ["next_track", "Global Next Track", "Skip song from anywhere in Windows"],
+  ["previous_track", "Global Previous Track", "Previous song from anywhere in Windows"],
+  ["toggle_lyrics", "Global Toggle Lyrics", "Show or hide synced lyrics globally"],
+];
 
 export function SettingsModal({
   config,
@@ -324,6 +342,7 @@ export function SettingsModal({
   const [recordingKey, setRecordingKey] = useState<
     keyof ShortcutSettings | null
   >(null);
+  const [shortcutWarning, setShortcutWarning] = useState<string | null>(null);
   const [accountInfo, setAccountInfo] = useState<AccountInfo | null>(null);
   const [audioDevices, setAudioDevices] = useState<AudioOutputDevice[]>([]);
   const [clearingCache, setClearingCache] = useState(false);
@@ -371,16 +390,33 @@ export function SettingsModal({
   }, [recordingKey]);
 
   useEffect(() => {
-    if (!recordingKey) return;
+    window.__K2YTM_RECORDING_SHORTCUT__ = Boolean(recordingKey);
+    if (!recordingKey) return () => {
+      window.__K2YTM_RECORDING_SHORTCUT__ = false;
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       if (e.key === "Escape") {
         setRecordingKey(null);
+        setShortcutWarning(null);
         return;
       }
       const combo = formatKeyEventToAccelerator(e);
       if (!combo) return;
+
+      if (
+        GLOBAL_SHORTCUT_FIELDS.has(recordingKey) &&
+        !isSafeGlobalAccelerator(combo)
+      ) {
+        setShortcutWarning(
+          `Global shortcuts require Ctrl / Alt / Shift or a Media / F-key so "${combo}" still works in other apps. Use In-App Shortcuts above for single keys like Space!`,
+        );
+        return;
+      }
+
+      setShortcutWarning(null);
       onConfigChange({
         ...config,
         shortcuts: {
@@ -391,7 +427,10 @@ export function SettingsModal({
       setRecordingKey(null);
     };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.__K2YTM_RECORDING_SHORTCUT__ = false;
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
   }, [recordingKey, config, onConfigChange]);
 
   const handlePhotoUpload = async (file: File) => {
@@ -491,7 +530,8 @@ export function SettingsModal({
     {
       id: "shortcuts",
       label: "Audio & Shortcuts",
-      keywords: "audio speaker headphone bluetooth device tv cast hotkey shortcut",
+      keywords:
+        "audio speaker headphone bluetooth device tv cast hotkey shortcut space pause play mute volume seek next previous",
       icon: Keyboard,
     },
     {
@@ -592,7 +632,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/85">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-white/45">
-                v0.2.1
+                v0.2.2
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-white/55">
@@ -1466,75 +1506,166 @@ export function SettingsModal({
                 </div>
 
                 <div className="flex items-center justify-between pt-1">
-                  <p className="text-xs text-zinc-400">
-                    Click any shortcut and press a new key combination (Esc to
-                    cancel).
-                  </p>
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      In-App Keyboard Shortcuts
+                    </div>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Works anywhere inside K2YouTube Music (including Lyrics,
+                      Titlebar &amp; Khmer/English keyboards). Automatically
+                      ignored while typing in Search.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      setRecordingKey(null);
+                      setShortcutWarning(null);
                       onConfigChange({
                         ...config,
                         shortcuts: { ...DEFAULT_CONFIG.shortcuts },
-                      })
-                    }
-                    className="flex items-center gap-1.5 rounded-lg bg-white/8 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/15 cursor-pointer"
+                      });
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg bg-white/8 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/15 cursor-pointer shrink-0"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Reset Defaults
                   </button>
                 </div>
 
-                {(
-                  [
-                    [
-                      "play_pause",
-                      "Play / Pause",
-                      "Toggle music playback globally",
-                    ],
-                    ["next_track", "Next Track", "Skip to the next song"],
-                    [
-                      "previous_track",
-                      "Previous Track",
-                      "Return to previous song",
-                    ],
-                    [
-                      "toggle_lyrics",
-                      "Toggle Lyrics",
-                      "Open or close synced lyrics",
-                    ],
-                  ] as const
-                ).map(([field, label, desc]) => {
-                  const isRec = recordingKey === field;
-                  return (
-                    <div
-                      key={field}
-                      className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.04] px-4 py-3.5"
-                    >
-                      <div>
-                        <div className="text-sm font-medium text-white">
-                          {label}
+                {shortcutWarning ? (
+                  <div className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-200">
+                    {shortcutWarning}
+                  </div>
+                ) : null}
+
+                <div className="space-y-2">
+                  {IN_APP_SHORTCUT_ROWS.map(([field, label, desc]) => {
+                    const isRec = recordingKey === field;
+                    const value = config.shortcuts[field];
+                    return (
+                      <div
+                        key={field}
+                        className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.04] px-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-white">
+                            {label}
+                          </div>
+                          <div className="text-xs text-zinc-400 mt-0.5">
+                            {desc}
+                          </div>
                         </div>
-                        <div className="text-xs text-zinc-400 mt-0.5">
-                          {desc}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShortcutWarning(null);
+                              setRecordingKey(isRec ? null : field);
+                            }}
+                            className={`min-w-[148px] rounded-lg border px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer ${
+                              isRec
+                                ? "border-rose-400 bg-rose-500/20 text-rose-200 animate-pulse"
+                                : "border-white/15 bg-black/40 text-zinc-100 hover:border-white/30"
+                            }`}
+                          >
+                            {isRec
+                              ? "Press keys... (Esc)"
+                              : formatAcceleratorLabel(value)}
+                          </button>
+                          {value ? (
+                            <button
+                              type="button"
+                              title="Clear shortcut"
+                              aria-label={`Clear ${label} shortcut`}
+                              onClick={() =>
+                                onConfigChange({
+                                  ...config,
+                                  shortcuts: {
+                                    ...config.shortcuts,
+                                    [field]: "",
+                                  },
+                                })
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-400 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setRecordingKey(isRec ? null : field)}
-                        className={`min-w-[160px] rounded-lg border px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer ${
-                          isRec
-                            ? "border-rose-400 bg-rose-500/20 text-rose-200 animate-pulse"
-                            : "border-white/15 bg-black/40 text-zinc-100 hover:border-white/30"
-                        }`}
+                    );
+                  })}
+                </div>
+
+                <div className="pt-2">
+                  <div className="text-sm font-semibold text-white">
+                    Global Hotkeys (Background / System-Wide)
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Works even when minimized to System Tray or using other
+                    Windows apps (requires Ctrl / Alt / Shift or Media / F-key).
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {GLOBAL_SHORTCUT_ROWS.map(([field, label, desc]) => {
+                    const isRec = recordingKey === field;
+                    const value = config.shortcuts[field];
+                    return (
+                      <div
+                        key={field}
+                        className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.04] px-4 py-3"
                       >
-                        {isRec
-                          ? "Press keys..."
-                          : config.shortcuts[field] || "Unbound"}
-                      </button>
-                    </div>
-                  );
-                })}
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-white">
+                            {label}
+                          </div>
+                          <div className="text-xs text-zinc-400 mt-0.5">
+                            {desc}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShortcutWarning(null);
+                              setRecordingKey(isRec ? null : field);
+                            }}
+                            className={`min-w-[148px] rounded-lg border px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer ${
+                              isRec
+                                ? "border-rose-400 bg-rose-500/20 text-rose-200 animate-pulse"
+                                : "border-white/15 bg-black/40 text-zinc-100 hover:border-white/30"
+                            }`}
+                          >
+                            {isRec
+                              ? "Press keys... (Esc)"
+                              : formatAcceleratorLabel(value)}
+                          </button>
+                          {value ? (
+                            <button
+                              type="button"
+                              title="Clear shortcut"
+                              aria-label={`Clear ${label} shortcut`}
+                              onClick={() =>
+                                onConfigChange({
+                                  ...config,
+                                  shortcuts: {
+                                    ...config.shortcuts,
+                                    [field]: "",
+                                  },
+                                })
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-400 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -1546,7 +1677,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-white/80">
-                        v0.2.1
+                        v0.2.2
                       </span>
                     </div>
                     <p className="text-xs text-white/65 mt-1">

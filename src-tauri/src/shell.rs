@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
@@ -139,6 +140,8 @@ fn compute_non_overlapping_rects(physical: PhysicalSize<u32>, scale: f64) -> (Re
     (tb_rect, ytm_rect)
 }
 
+static LAST_BOUNDS_KEY: OnceLock<Mutex<Option<(u32, u32, u64)>>> = OnceLock::new();
+
 fn sync_child_webview_bounds(
     app: &AppHandle,
     physical_size: PhysicalSize<u32>,
@@ -151,6 +154,18 @@ fn sync_child_webview_bounds(
         return Ok(());
     };
     let scale = scale_override.unwrap_or_else(|| window.scale_factor().unwrap_or(1.0));
+    let key = (physical_size.width, physical_size.height, scale.to_bits());
+    {
+        let mut last = LAST_BOUNDS_KEY
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *last == Some(key) {
+            return Ok(());
+        }
+        *last = Some(key);
+    }
+
     let (tb_rect, ytm_rect) = compute_non_overlapping_rects(physical_size, scale);
 
     if let Some(titlebar) = app.get_webview(TITLEBAR_WEBVIEW_LABEL) {
@@ -443,6 +458,16 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
             }})();
             "#
         ),
+        PlaybackAction::SeekRelativeMs(delta_ms) => format!(
+            r#"
+            (() => {{
+              const video = document.querySelector('video');
+              if (video && Number.isFinite(video.duration) && Number.isFinite(video.currentTime)) {{
+                video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + ({delta_ms} / 1000)));
+              }}
+            }})();
+            "#
+        ),
         PlaybackAction::SetVolume(vol) => {
             let clamped = vol.clamp(0.0, 1.0);
             let pct = (clamped * 100.0).round() as u32;
@@ -462,6 +487,40 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
                 "#
             )
         }
+        PlaybackAction::AdjustVolume(delta) => {
+            let safe_delta = delta.clamp(-1.0, 1.0);
+            format!(
+                r#"
+                (() => {{
+                  const video = document.querySelector('video');
+                  if (!video) return;
+                  const base = video.muted ? 0 : video.volume;
+                  const next = Math.max(0, Math.min(1, Math.round((base + {safe_delta}) * 100) / 100));
+                  video.muted = next <= 0.001;
+                  video.volume = next;
+                  const slider = document.querySelector('ytmusic-player-bar #volume-slider');
+                  if (slider && 'value' in slider) {{
+                    slider.value = Math.round(next * 100);
+                  }}
+                }})();
+                "#
+            )
+        }
+        PlaybackAction::ToggleMute => r#"
+            (() => {
+              const btn = document.querySelector('ytmusic-player-bar .volume, ytmusic-player-bar [aria-label*="Mute"], ytmusic-player-bar [aria-label*="Unmute"]');
+              if (btn) { btn.click(); return; }
+              const video = document.querySelector('video');
+              if (video) {
+                video.muted = !video.muted;
+                const slider = document.querySelector('ytmusic-player-bar #volume-slider');
+                if (slider && 'value' in slider) {
+                  slider.value = video.muted ? 0 : Math.round(video.volume * 100);
+                }
+              }
+            })();
+        "#
+        .to_string(),
     };
 
     ytm.eval(&script)?;

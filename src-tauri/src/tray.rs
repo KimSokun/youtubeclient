@@ -1,10 +1,12 @@
+use std::sync::{Mutex, OnceLock};
+
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::AppHandle;
 
 use crate::error::{AppError, AppResult};
 use crate::shell::{dispatch_playback_action, show_and_focus_main_window, toggle_main_window_visibility};
-use crate::state::PlaybackAction;
+use crate::state::{PlaybackAction, PlaybackSnapshot};
 
 const TRAY_ID: &str = "pulse-ytm-tray";
 const MENU_SHOW_HIDE: &str = "tray_show_hide";
@@ -12,6 +14,47 @@ const MENU_PLAY_PAUSE: &str = "tray_play_pause";
 const MENU_NEXT: &str = "tray_next";
 const MENU_PREV: &str = "tray_prev";
 const MENU_QUIT: &str = "tray_quit";
+
+static LAST_TRAY_TOOLTIP: OnceLock<Mutex<String>> = OnceLock::new();
+
+/// Updates the Windows System Tray hover tooltip with the live playing track,
+/// skipping redundant Win32 shell calls when the formatted text hasn't changed.
+pub fn sync_tray_tooltip(app: &AppHandle, snapshot: &PlaybackSnapshot) {
+    let next = if snapshot.title.trim().is_empty() {
+        "K2YouTube Music — Developed by Kun".to_string()
+    } else {
+        let icon = if snapshot.is_playing { "▶" } else { "⏸" };
+        let artist = snapshot.artist.trim();
+        let raw = if artist.is_empty() {
+            format!("{icon} {} • K2YouTube Music", snapshot.title.trim())
+        } else {
+            format!(
+                "{icon} {} — {} • K2YouTube Music",
+                snapshot.title.trim(),
+                artist
+            )
+        };
+        // Windows tray tooltips are capped at 127 UTF-16 chars; keep it clean & concise.
+        raw.chars().take(120).collect()
+    };
+
+    let changed = {
+        let mut guard = LAST_TRAY_TOOLTIP
+            .get_or_init(|| Mutex::new(String::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *guard == next {
+            false
+        } else {
+            *guard = next.clone();
+            true
+        }
+    };
+
+    if changed && let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(next));
+    }
+}
 
 /// Initializes the Windows system tray icon and playback context menu.
 pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {

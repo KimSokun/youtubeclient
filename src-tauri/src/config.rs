@@ -176,14 +176,26 @@ impl Default for LyricsSettings {
     }
 }
 
-/// Global keyboard shortcut bindings.
+/// Global and in-app keyboard shortcut bindings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShortcutSettings {
+    // Global hotkeys (work system-wide even when minimized / in other apps)
     pub play_pause: String,
     pub next_track: String,
     pub previous_track: String,
     pub toggle_lyrics: String,
+    // In-app shortcuts (work anywhere inside K2YouTube Music: YTM, Lyrics, Titlebar)
+    pub app_play_pause: String,
+    pub app_next_track: String,
+    pub app_previous_track: String,
+    pub app_seek_forward: String,
+    pub app_seek_backward: String,
+    pub app_volume_up: String,
+    pub app_volume_down: String,
+    pub app_toggle_mute: String,
+    pub app_toggle_lyrics: String,
+    pub app_open_settings: String,
 }
 
 impl Default for ShortcutSettings {
@@ -193,7 +205,27 @@ impl Default for ShortcutSettings {
             next_track: "MediaTrackNext".to_string(),
             previous_track: "MediaTrackPrevious".to_string(),
             toggle_lyrics: "Ctrl+Shift+L".to_string(),
+            app_play_pause: "Space".to_string(),
+            app_next_track: "Ctrl+ArrowRight".to_string(),
+            app_previous_track: "Ctrl+ArrowLeft".to_string(),
+            app_seek_forward: "ArrowRight".to_string(),
+            app_seek_backward: "ArrowLeft".to_string(),
+            app_volume_up: "Ctrl+ArrowUp".to_string(),
+            app_volume_down: "Ctrl+ArrowDown".to_string(),
+            app_toggle_mute: "M".to_string(),
+            app_toggle_lyrics: "L".to_string(),
+            app_open_settings: "Ctrl+,".to_string(),
         }
+    }
+}
+
+impl ShortcutSettings {
+    /// Returns true if any system-wide global hotkey binding differs from `other`.
+    pub fn global_bindings_differ(&self, other: &Self) -> bool {
+        self.play_pause != other.play_pause
+            || self.next_track != other.next_track
+            || self.previous_track != other.previous_track
+            || self.toggle_lyrics != other.toggle_lyrics
     }
 }
 
@@ -205,6 +237,26 @@ pub struct AppConfig {
     pub appearance: AppearanceSettings,
     pub lyrics: LyricsSettings,
     pub shortcuts: ShortcutSettings,
+}
+
+impl AppConfig {
+    /// Clamps numeric preferences and normalizes string fields so even a hand-edited
+    /// `config.json` can never push out-of-range values into the shell or UI.
+    pub fn sanitized(mut self) -> Self {
+        self.appearance.blur_intensity = self.appearance.blur_intensity.min(100);
+        self.appearance.bg_brightness = self.appearance.bg_brightness.clamp(20, 100);
+        self.appearance.custom_bg_blur = self.appearance.custom_bg_blur.min(80);
+        self.appearance.custom_bg_opacity = self.appearance.custom_bg_opacity.clamp(15, 100);
+        self.lyrics.font_size = self.lyrics.font_size.clamp(16, 60);
+
+        if self.general.audio_output_device_id.trim().is_empty() {
+            self.general.audio_output_device_id = "default".to_string();
+        }
+        if self.lyrics.target_language.trim().is_empty() {
+            self.lyrics.target_language = "en".to_string();
+        }
+        self
+    }
 }
 
 /// Manages reading and serialized atomic persistence of `config.json` and custom background photo in `%APPDATA%`.
@@ -240,7 +292,7 @@ impl ConfigStore {
         let _guard = self
             .io_lock
             .lock()
-            .map_err(|_| AppError::Config("Config I/O mutex poisoned".to_string()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
@@ -261,7 +313,8 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Loads configuration from disk, writing defaults when missing and preserving recovery on parse errors.
+    /// Loads configuration from disk, writing defaults when missing and backing up corrupt JSON
+    /// files before recovering cleanly so user data is never silently lost.
     pub fn load_or_default(&self) -> AppResult<AppConfig> {
         if !self.path.exists() {
             let defaults = AppConfig::default();
@@ -271,18 +324,20 @@ impl ConfigStore {
 
         let raw = fs::read_to_string(&self.path)?;
         match serde_json::from_str::<AppConfig>(&raw) {
-            Ok(config) => Ok(config),
+            Ok(config) => Ok(config.sanitized()),
             Err(err) => {
                 eprintln!(
-                    "[K2YouTube Music] Warning: corrupt config at {} ({err}); falling back to defaults",
+                    "[K2YouTube Music] Warning: corrupt config at {} ({err}); backing up and falling back to defaults",
                     self.path.display()
                 );
+                let backup = self.path.with_extension("json.corrupt.bak");
+                let _ = fs::copy(&self.path, &backup);
                 Ok(AppConfig::default())
             }
         }
     }
 
-    /// Persists configuration atomically via a serialized unique temporary file rename.
+    /// Persists sanitized configuration atomically via a serialized unique temporary file rename.
     pub fn save(&self, config: &AppConfig) -> AppResult<()> {
         let serialized = serde_json::to_string_pretty(config)?;
         self.write_atomic(&self.path, &serialized)
@@ -307,7 +362,10 @@ impl ConfigStore {
     }
 
     pub fn load_custom_background(&self) -> Option<String> {
-        let _guard = self.io_lock.lock().ok()?;
+        let _guard = self
+            .io_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !self.custom_bg_path.exists() {
             return None;
         }
@@ -321,7 +379,7 @@ impl ConfigStore {
         let _guard = self
             .io_lock
             .lock()
-            .map_err(|_| AppError::Config("Config I/O mutex poisoned".to_string()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self.custom_bg_path.exists() {
             fs::remove_file(&self.custom_bg_path)?;
         }
@@ -370,8 +428,11 @@ mod tests {
         let reloaded = store.load_or_default()?;
         assert_eq!(reloaded, updated);
 
-        // Verify older config.json files missing new visual fields deserialize cleanly with defaults
-        fs::write(&path, r#"{"appearance":{"theme":"sakura_lofi"}}"#)?;
+        // Verify older config.json files missing new visual & in-app shortcut fields deserialize cleanly
+        fs::write(
+            &path,
+            r#"{"appearance":{"theme":"sakura_lofi"},"shortcuts":{"play_pause":"MediaPlayPause"}}"#,
+        )?;
         let migrated = store.load_or_default()?;
         assert_eq!(migrated.appearance.theme, ThemeMode::SakuraLofi);
         assert_eq!(
@@ -379,6 +440,8 @@ mod tests {
             VisualizerStyleMode::AuroraBars
         );
         assert_eq!(migrated.appearance.artwork_style, ArtworkStyleMode::Standard);
+        assert_eq!(migrated.shortcuts.app_play_pause, "Space");
+        assert_eq!(migrated.shortcuts.app_toggle_mute, "M");
 
         // Custom background persistence & validation
         assert!(store.save_custom_background("javascript:alert(1)").is_err());
@@ -393,6 +456,21 @@ mod tests {
         fs::write(&path, "{ invalid json")?;
         let recovered = store.load_or_default()?;
         assert_eq!(recovered, AppConfig::default());
+        assert!(path.with_extension("json.corrupt.bak").exists());
+
+        // Verify sanitization clamps extreme values from hand-edited config.json
+        let mut extreme = AppConfig::default();
+        extreme.appearance.blur_intensity = 250;
+        extreme.appearance.bg_brightness = 5;
+        extreme.appearance.custom_bg_blur = 200;
+        extreme.appearance.custom_bg_opacity = 0;
+        extreme.lyrics.font_size = 200;
+        let clean = extreme.sanitized();
+        assert_eq!(clean.appearance.blur_intensity, 100);
+        assert_eq!(clean.appearance.bg_brightness, 20);
+        assert_eq!(clean.appearance.custom_bg_blur, 80);
+        assert_eq!(clean.appearance.custom_bg_opacity, 15);
+        assert_eq!(clean.lyrics.font_size, 60);
 
         let _ = fs::remove_dir_all(dir);
         Ok(())

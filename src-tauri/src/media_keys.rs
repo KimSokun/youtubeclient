@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use souvlaki::{
@@ -145,41 +146,144 @@ fn handle_smtc_event(app: &AppHandle, event: MediaControlEvent) {
     }
 }
 
+#[derive(Default)]
+struct LastSmtcState {
+    meta_sig: String,
+    playing_code: u8, // 0 = stopped, 1 = paused, 2 = playing
+    position_ms: u64,
+    synced_at: Option<Instant>,
+}
+
+static LAST_SMTC_STATE: OnceLock<Mutex<LastSmtcState>> = OnceLock::new();
+
 /// Updates Windows SMTC now-playing metadata and timeline state from a playback snapshot.
+/// Deduplicates WinRT COM calls so `set_metadata` only fires on actual track changes and
+/// `set_playback` only fires on state changes, seeks (> 2.5s drift), or every 5 seconds.
 pub fn sync_smtc_snapshot(app: &AppHandle, snapshot: &PlaybackSnapshot) -> AppResult<()> {
     let Some(state) = app.try_state::<AppState>() else {
         return Ok(());
     };
 
-    state.with_media_controls(|controls| {
-        let duration =
-            (snapshot.duration_ms > 0).then(|| Duration::from_millis(snapshot.duration_ms));
+    let meta_sig = format!(
+        "{}|{}|{}|{}|{}",
+        snapshot.title,
+        snapshot.artist,
+        snapshot.album,
+        snapshot.cover_url.as_deref().unwrap_or(""),
+        snapshot.duration_ms
+    );
+    let playing_code: u8 = if snapshot.title.is_empty() && !snapshot.is_playing {
+        0
+    } else if snapshot.is_playing {
+        2
+    } else {
+        1
+    };
 
-        controls
-            .set_metadata(MediaMetadata {
-                title: (!snapshot.title.is_empty()).then_some(snapshot.title.as_str()),
-                artist: (!snapshot.artist.is_empty()).then_some(snapshot.artist.as_str()),
-                album: (!snapshot.album.is_empty()).then_some(snapshot.album.as_str()),
-                cover_url: snapshot.cover_url.as_deref(),
-                duration,
-            })
-            .map_err(|e| AppError::MediaControls(e.to_string()))?;
+    let (need_meta, need_playback) = {
+        let mut guard = LAST_SMTC_STATE
+            .get_or_init(|| Mutex::new(LastSmtcState::default()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        let progress = Some(MediaPosition(Duration::from_millis(snapshot.position_ms)));
-        let playback = if snapshot.title.is_empty() && !snapshot.is_playing {
-            MediaPlayback::Stopped
-        } else if snapshot.is_playing {
-            MediaPlayback::Playing { progress }
+        let meta_changed = guard.meta_sig != meta_sig;
+        let state_changed = guard.playing_code != playing_code;
+
+        let now = Instant::now();
+        let elapsed_ms = guard
+            .synced_at
+            .map(|t| now.saturating_duration_since(t).as_millis() as u64)
+            .unwrap_or(u64::MAX);
+        let expected_pos = if playing_code == 2 {
+            guard.position_ms.saturating_add(elapsed_ms)
         } else {
-            MediaPlayback::Paused { progress }
+            guard.position_ms
         };
+        let seek_drift = snapshot.position_ms.abs_diff(expected_pos) > 2_500;
+        let periodic_sync = playing_code == 2 && elapsed_ms >= 5_000;
 
-        controls
-            .set_playback(playback)
-            .map_err(|e| AppError::MediaControls(e.to_string()))?;
+        let update_playback = meta_changed || state_changed || seek_drift || periodic_sync;
+
+        if meta_changed {
+            guard.meta_sig = meta_sig;
+        }
+        if update_playback {
+            guard.playing_code = playing_code;
+            guard.position_ms = snapshot.position_ms;
+            guard.synced_at = Some(now);
+        }
+
+        (meta_changed, update_playback)
+    };
+
+    if !need_meta && !need_playback {
+        return Ok(());
+    }
+
+    state.with_media_controls(|controls| {
+        if need_meta {
+            let duration =
+                (snapshot.duration_ms > 0).then(|| Duration::from_millis(snapshot.duration_ms));
+
+            controls
+                .set_metadata(MediaMetadata {
+                    title: (!snapshot.title.is_empty()).then_some(snapshot.title.as_str()),
+                    artist: (!snapshot.artist.is_empty()).then_some(snapshot.artist.as_str()),
+                    album: (!snapshot.album.is_empty()).then_some(snapshot.album.as_str()),
+                    cover_url: snapshot.cover_url.as_deref(),
+                    duration,
+                })
+                .map_err(|e| AppError::MediaControls(e.to_string()))?;
+        }
+
+        if need_playback {
+            let progress = Some(MediaPosition(Duration::from_millis(snapshot.position_ms)));
+            let playback = match playing_code {
+                0 => MediaPlayback::Stopped,
+                2 => MediaPlayback::Playing { progress },
+                _ => MediaPlayback::Paused { progress },
+            };
+
+            controls
+                .set_playback(playback)
+                .map_err(|e| AppError::MediaControls(e.to_string()))?;
+        }
 
         Ok(())
     })
+}
+
+/// Ensures a system-wide global hotkey cannot hijack bare typing keys (such as `Space` or `M`)
+/// across other Windows apps. Global hotkeys must include a modifier (`Ctrl`/`Alt`/`Shift`/`Super`)
+/// or be a dedicated Media / Function key (`Media*`, `F1`–`F24`).
+fn is_safe_global_accelerator(accelerator: &str) -> bool {
+    let trimmed = accelerator.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains('+') {
+        return lower.starts_with("ctrl+")
+            || lower.starts_with("control+")
+            || lower.starts_with("alt+")
+            || lower.starts_with("shift+")
+            || lower.starts_with("super+")
+            || lower.starts_with("cmd+")
+            || lower.starts_with("meta+")
+            || lower.contains("+ctrl+")
+            || lower.contains("+alt+")
+            || lower.contains("+shift+");
+    }
+    if lower.starts_with("media") || lower.starts_with("audiovolume") {
+        return true;
+    }
+    if let Some(num) = lower.strip_prefix('f')
+        && let Ok(n) = num.parse::<u8>()
+        && (1..=24).contains(&n)
+    {
+        return true;
+    }
+    false
 }
 
 /// Registers global hardware media keys and user-configured shortcuts.
@@ -208,7 +312,7 @@ pub fn register_global_shortcuts(app: &AppHandle, shortcuts: &ShortcutSettings) 
     );
 
     let toggle_combo = shortcuts.toggle_lyrics.trim();
-    if !toggle_combo.is_empty()
+    if is_safe_global_accelerator(toggle_combo)
         && let Err(err) = manager.on_shortcut(toggle_combo, |app_handle, _shortcut, event| {
             if event.state != ShortcutState::Pressed {
                 return;
@@ -241,7 +345,12 @@ fn register_transport_shortcut(
     debounce_slot: Option<&'static AtomicU64>,
 ) {
     let trimmed = accelerator.trim();
-    if trimmed.is_empty() {
+    if !is_safe_global_accelerator(trimmed) {
+        if !trimmed.is_empty() {
+            eprintln!(
+                "[K2YouTube Music] Skipping unsafe global shortcut '{trimmed}' (use In-App Shortcuts for bare keys)"
+            );
+        }
         return;
     }
 
@@ -278,5 +387,18 @@ mod tests {
         let stale = now_epoch_ms().saturating_sub(TRANSPORT_DEBOUNCE_MS + 50);
         slot.store(stale, Ordering::Release);
         assert!(should_dispatch_debounced(&slot));
+    }
+
+    #[test]
+    fn global_accelerator_guard_blocks_bare_typing_keys() {
+        assert!(!is_safe_global_accelerator(""));
+        assert!(!is_safe_global_accelerator("Space"));
+        assert!(!is_safe_global_accelerator("M"));
+        assert!(!is_safe_global_accelerator("ArrowRight"));
+        assert!(is_safe_global_accelerator("MediaPlayPause"));
+        assert!(is_safe_global_accelerator("MediaTrackNext"));
+        assert!(is_safe_global_accelerator("F9"));
+        assert!(is_safe_global_accelerator("Ctrl+Shift+L"));
+        assert!(is_safe_global_accelerator("Alt+Space"));
     }
 }

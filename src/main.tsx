@@ -5,6 +5,11 @@ import { listen } from "@tauri-apps/api/event";
 import PanelHost from "./App";
 import overlayCss from "./index.css?inline";
 import { PlayerBarVisualizer } from "./player-bar-visualizer";
+import {
+  isRepeatableShortcut,
+  matchInAppShortcut,
+  showShortcutHud,
+} from "./shortcuts";
 import { ThemeEngine } from "./theme-engine";
 import {
   DEFAULT_CONFIG,
@@ -89,7 +94,7 @@ function bootstrapYtmLayer(): void {
       host.id = "pulse-ytm-overlay-host";
       host.style.position = "fixed";
       host.style.inset = "0";
-      host.style.zIndex = "2147483647";
+      host.style.zIndex = "2147483640";
       host.style.pointerEvents = "none";
       host.style.fontSize = "16px";
       document.documentElement.appendChild(host);
@@ -255,6 +260,145 @@ function bootstrapYtmLayer(): void {
     );
   };
 
+  const handleAppShortcut = (e: KeyboardEvent) => {
+    const action = matchInAppShortcut(e, currentConfig.shortcuts);
+    if (!action) return;
+
+    // Intercept in capture phase so Space never scrolls the page, triggers focused buttons,
+    // or double-toggles YouTube Music's own keydown handler.
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    if (e.repeat && !isRepeatableShortcut(action)) {
+      return;
+    }
+
+    const video = document.querySelector<HTMLVideoElement>("video");
+
+    switch (action) {
+      case "app_play_pause": {
+        const wasPlaying = video
+          ? !video.paused && !video.ended
+          : currentPlayback.is_playing;
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "play_pause" },
+          }).catch(() => {});
+        } else if (video) {
+          if (video.paused) void video.play();
+          else video.pause();
+        }
+        showShortcutHud(wasPlaying ? "⏸ Paused" : "▶ Playing");
+        break;
+      }
+      case "app_next_track":
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "next" },
+          }).catch(() => {});
+        }
+        showShortcutHud("⏭ Next Track");
+        break;
+      case "app_previous_track":
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "previous" },
+          }).catch(() => {});
+        }
+        showShortcutHud("⏮ Previous Track");
+        break;
+      case "app_seek_forward":
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "seek_relative_ms", value: 5000 },
+          }).catch(() => {});
+        } else if (video && Number.isFinite(video.duration)) {
+          video.currentTime = Math.min(video.duration, video.currentTime + 5);
+        }
+        showShortcutHud("⏩ +5s");
+        break;
+      case "app_seek_backward":
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "seek_relative_ms", value: -5000 },
+          }).catch(() => {});
+        } else if (video) {
+          video.currentTime = Math.max(0, video.currentTime - 5);
+        }
+        showShortcutHud("⏪ -5s");
+        break;
+      case "app_volume_up": {
+        const base = video
+          ? video.muted
+            ? 0
+            : video.volume
+          : currentPlayback.volume;
+        const nextVol = Math.min(1, Math.round((base + 0.05) * 100) / 100);
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "set_volume", value: nextVol },
+          }).catch(() => {});
+        } else if (video) {
+          video.muted = false;
+          video.volume = nextVol;
+        }
+        showShortcutHud(`🔊 Volume ${Math.round(nextVol * 100)}%`);
+        break;
+      }
+      case "app_volume_down": {
+        const base = video
+          ? video.muted
+            ? 0
+            : video.volume
+          : currentPlayback.volume;
+        const nextVol = Math.max(0, Math.round((base - 0.05) * 100) / 100);
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "set_volume", value: nextVol },
+          }).catch(() => {});
+        } else if (video) {
+          video.muted = nextVol <= 0.001;
+          video.volume = nextVol;
+        }
+        showShortcutHud(
+          nextVol <= 0.001
+            ? "🔇 Muted"
+            : `🔉 Volume ${Math.round(nextVol * 100)}%`,
+        );
+        break;
+      }
+      case "app_toggle_mute": {
+        const willMute = video
+          ? !video.muted && video.volume > 0
+          : currentPlayback.volume > 0;
+        if (hasTauriIpc()) {
+          void invoke("control_playback", {
+            command: { action: "toggle_mute" },
+          }).catch(() => {});
+        } else if (video) {
+          video.muted = !video.muted;
+        }
+        showShortcutHud(willMute ? "🔇 Muted" : "🔊 Unmuted");
+        break;
+      }
+      case "app_toggle_lyrics": {
+        const next: OverlayPanel =
+          activePanel === "lyrics_full" || activePanel === "lyrics_split"
+            ? "none"
+            : "lyrics_full";
+        handlePanelChange(next);
+        break;
+      }
+      case "app_open_settings": {
+        const next: OverlayPanel =
+          activePanel === "settings" ? "none" : "settings";
+        handlePanelChange(next);
+        break;
+      }
+    }
+  };
+
+  window.addEventListener("keydown", handleAppShortcut, true);
   window.addEventListener("pagehide", flushConfigSave);
   window.addEventListener("beforeunload", flushConfigSave);
 
