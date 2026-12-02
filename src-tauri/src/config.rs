@@ -12,7 +12,7 @@ use crate::error::{AppError, AppResult};
 
 const CONFIG_FILE_NAME: &str = "config.json";
 const CUSTOM_BG_FILE_NAME: &str = "custom_background.dat";
-const MAX_CUSTOM_BG_BYTES: usize = 6 * 1024 * 1024; // 6 MB cap for persisted data URL
+const MAX_CUSTOM_BG_BYTES: usize = 12 * 1024 * 1024; // 12 MB cap for crisp persisted wallpaper
 static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Active visual theme mode injected into the YouTube Music shell.
@@ -65,6 +65,7 @@ pub enum ArtworkStyleMode {
     Standard,
     Vinyl,
     CdDisc,
+    #[serde(rename = "floating_3d", alias = "floating3d")]
     Floating3d,
     CinemaFocus,
 }
@@ -286,8 +287,8 @@ impl ConfigStore {
         &self.path
     }
 
-    /// Writes `contents` atomically using a unique temp file under `io_lock`, with a safe
-    /// direct-write fallback if Windows Defender or another process transiently holds rename.
+    /// Writes `contents` atomically using a unique temp file under `io_lock`, retrying transient
+    /// Windows sharing/antivirus locks (`os error 5` / `os error 32`) with bounded backoff.
     fn write_atomic(&self, target: &PathBuf, contents: &str) -> AppResult<()> {
         let _guard = self
             .io_lock
@@ -298,19 +299,42 @@ impl ConfigStore {
             fs::create_dir_all(parent)?;
         }
 
-        let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let file_name = target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("config");
-        let tmp_path = target.with_file_name(format!("{file_name}.{seq}.tmp"));
+        let retry_delays_ms = [0u64, 25, 60, 120, 240];
+        let mut last_err: Option<std::io::Error> = None;
 
-        fs::write(&tmp_path, contents)?;
-        if let Err(_rename_err) = fs::rename(&tmp_path, target) {
-            let _ = fs::remove_file(&tmp_path);
-            fs::write(target, contents)?;
+        for delay_ms in retry_delays_ms {
+            if delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+
+            let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let file_name = target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("config");
+            let tmp_path = target.with_file_name(format!("{file_name}.{seq}.tmp"));
+
+            match fs::write(&tmp_path, contents) {
+                Ok(()) => {
+                    if fs::rename(&tmp_path, target).is_ok() {
+                        return Ok(());
+                    }
+                    let _ = fs::remove_file(&tmp_path);
+                    match fs::write(target, contents) {
+                        Ok(()) => return Ok(()),
+                        Err(err) => last_err = Some(err),
+                    }
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    last_err = Some(err);
+                }
+            }
         }
-        Ok(())
+
+        Err(AppError::Io(last_err.unwrap_or_else(|| {
+            std::io::Error::other("Failed to persist file after retries")
+        })))
     }
 
     /// Loads configuration from disk, writing defaults when missing and backing up corrupt JSON
@@ -348,7 +372,7 @@ impl ConfigStore {
         let trimmed = image_source.trim();
         if trimmed.len() > MAX_CUSTOM_BG_BYTES {
             return Err(AppError::Config(
-                "Custom background image exceeds the 6 MB limit".to_string(),
+                "Custom background image exceeds the 12 MB limit".to_string(),
             ));
         }
         let valid_scheme = trimmed.starts_with("data:image/") || trimmed.starts_with("https://");
@@ -511,6 +535,71 @@ mod tests {
         assert!(final_cfg.appearance.bg_brightness >= 50);
 
         let _ = fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn all_typescript_enum_values_round_trip() -> AppResult<()> {
+        let themes = [
+            "dynamic_background",
+            "glassy_blur",
+            "fluent",
+            "apple_music",
+            "oled_dark",
+            "nord_frost",
+            "cyber_neon",
+            "sakura_lofi",
+            "emerald_studio",
+            "sunset_vapor",
+            "midnight_ocean",
+            "crimson_vinyl",
+        ];
+        for t in themes {
+            let parsed: ThemeMode = serde_json::from_str(&format!("\"{t}\""))?;
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{t}\""));
+        }
+
+        for u in ["sharp", "rounded", "pill"] {
+            let parsed: UiStyleMode = serde_json::from_str(&format!("\"{u}\""))?;
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{u}\""));
+        }
+
+        for v in [
+            "none",
+            "aurora_bars",
+            "liquid_wave",
+            "radial_halo",
+            "starfield_particles",
+            "retro_led",
+        ] {
+            let parsed: VisualizerStyleMode = serde_json::from_str(&format!("\"{v}\""))?;
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{v}\""));
+        }
+
+        for a in ["standard", "vinyl", "cd_disc", "floating_3d", "cinema_focus"] {
+            let parsed: ArtworkStyleMode = serde_json::from_str(&format!("\"{a}\""))?;
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{a}\""));
+        }
+        // Backwards compatibility alias for legacy `"floating3d"`
+        let legacy_3d: ArtworkStyleMode = serde_json::from_str("\"floating3d\"")?;
+        assert_eq!(legacy_3d, ArtworkStyleMode::Floating3d);
+
+        for l in [
+            "apple_music",
+            "karaoke_glow",
+            "neon_wave",
+            "spotlight_focus",
+            "minimal",
+        ] {
+            let parsed: LyricsStyleMode = serde_json::from_str(&format!("\"{l}\""))?;
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{l}\""));
+        }
+
+        for vib in ["mica", "acrylic", "none"] {
+            let parsed: VibrancyMode = serde_json::from_str(&format!("\"{vib}\""))?;
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{vib}\""));
+        }
+
         Ok(())
     }
 }

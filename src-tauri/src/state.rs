@@ -97,7 +97,7 @@ impl AppState {
     ) -> AppResult<Self> {
         // Tuned persistent connection pool with warm TLS reuse across LRCLIB, Translate & album art.
         let http_client = reqwest::Client::builder()
-            .user_agent("K2YouTubeMusic/0.2.2")
+            .user_agent("K2YouTubeMusic/0.2.3")
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(6)
@@ -267,5 +267,39 @@ impl AppState {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_typescript_ipc_panels_and_playback_actions_deserialize() -> AppResult<()> {
+        for panel in ["none", "lyrics_split", "lyrics_full", "settings", "devices"] {
+            let parsed: OverlayPanel = serde_json::from_str(&format!("\"{panel}\""))?;
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{panel}\""));
+        }
+
+        let actions = [
+            r#"{"action":"play_pause"}"#,
+            r#"{"action":"play"}"#,
+            r#"{"action":"pause"}"#,
+            r#"{"action":"next"}"#,
+            r#"{"action":"previous"}"#,
+            r#"{"action":"stop"}"#,
+            r#"{"action":"seek_ms","value":12000}"#,
+            r#"{"action":"seek_relative_ms","value":-5000}"#,
+            r#"{"action":"set_volume","value":0.75}"#,
+            r#"{"action":"adjust_volume","value":0.05}"#,
+            r#"{"action":"toggle_mute"}"#,
+        ];
+        for raw in actions {
+            let parsed: PlaybackAction = serde_json::from_str(raw)?;
+            let round = serde_json::to_string(&parsed)?;
+            assert!(round.contains("\"action\""));
+        }
+
+        Ok(())
     }
 }

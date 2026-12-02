@@ -48,6 +48,8 @@ interface SettingsModalProps {
   config: AppConfig;
   customBgUrl: string | null;
   saveStatus: "idle" | "saving" | "saved" | "error";
+  saveError: string | null;
+  onRetrySave: () => void;
   onConfigChange: (next: AppConfig) => void;
   onCustomBgChange: (url: string | null) => void;
   onOpenDevices: () => void;
@@ -274,12 +276,24 @@ function compressImageFileToDataUrl(file: File): Promise<string> {
         ctx.imageSmoothingQuality = "high";
         ctx.drawImage(img, 0, 0, width, height);
         let result = canvas.toDataURL("image/jpeg", 0.94);
-        // Ensure even huge high-detail images stay safely under the 6 MB storage cap
-        if (result.length > 5_400_000) {
+        // Ensure even huge high-detail images stay safely under the 12 MB storage cap
+        if (result.length > 9_500_000) {
           result = canvas.toDataURL("image/jpeg", 0.82);
         }
-        if (result.length > 5_400_000) {
-          result = canvas.toDataURL("image/jpeg", 0.68);
+        if (result.length > 9_500_000) {
+          const smallCanvas = document.createElement("canvas");
+          const scale = 1920 / Math.max(width, height);
+          smallCanvas.width = Math.round(width * Math.min(1, scale));
+          smallCanvas.height = Math.round(height * Math.min(1, scale));
+          const sctx = smallCanvas.getContext("2d");
+          if (sctx) {
+            sctx.imageSmoothingEnabled = true;
+            sctx.imageSmoothingQuality = "high";
+            sctx.drawImage(img, 0, 0, smallCanvas.width, smallCanvas.height);
+            result = smallCanvas.toDataURL("image/jpeg", 0.8);
+          } else {
+            result = canvas.toDataURL("image/jpeg", 0.68);
+          }
         }
         resolve(result);
       };
@@ -328,6 +342,8 @@ export function SettingsModal({
   config,
   customBgUrl,
   saveStatus,
+  saveError,
+  onRetrySave,
   onConfigChange,
   onCustomBgChange,
   onOpenDevices,
@@ -452,7 +468,11 @@ export function SettingsModal({
       setPhotoStatus("Custom photo applied (Clear 0px)!");
     } catch (err) {
       setPhotoStatus(
-        err instanceof Error ? err.message : "Failed to save custom photo",
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+            ? err.message
+            : "Failed to save custom photo",
       );
     }
   };
@@ -480,7 +500,11 @@ export function SettingsModal({
       setPhotoStatus("Custom photo URL applied (Clear 0px)!");
     } catch (err) {
       setPhotoStatus(
-        err instanceof Error ? err.message : "Failed to save photo URL",
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+            ? err.message
+            : "Failed to save photo URL",
       );
     }
   };
@@ -632,7 +656,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/85">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-white/45">
-                v0.2.2
+                v0.2.3
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-white/55">
@@ -664,9 +688,14 @@ export function SettingsModal({
                   Saved
                 </span>
               ) : saveStatus === "error" ? (
-                <span className="rounded-full bg-rose-500/25 border border-rose-400/40 px-3 py-1 text-[11px] font-semibold text-rose-200">
-                  Save error
-                </span>
+                <button
+                  type="button"
+                  onClick={onRetrySave}
+                  title={saveError ?? "Click to retry saving settings"}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/25 border border-rose-400/40 px-3 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/35 transition-colors cursor-pointer"
+                >
+                  <span>Save error — Retry</span>
+                </button>
               ) : null}
               <button
                 type="button"
@@ -1677,7 +1706,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-white/80">
-                        v0.2.2
+                        v0.2.3
                       </span>
                     </div>
                     <p className="text-xs text-white/65 mt-1">

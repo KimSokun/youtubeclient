@@ -84,13 +84,21 @@ pub fn get_config(state: State<'_, AppState>) -> AppResult<AppConfig> {
 }
 
 #[tauri::command]
-pub fn save_config(
+pub async fn save_config(
     app: AppHandle,
     webview: Webview,
-    state: State<'_, AppState>,
     config: AppConfig,
 ) -> AppResult<AppConfig> {
-    let (prev, saved) = state.update_config(config)?;
+    let source_label = webview.label().to_string();
+    let app_for_save = app.clone();
+    let (prev, saved) = tokio::task::spawn_blocking(move || {
+        let st = app_for_save
+            .try_state::<AppState>()
+            .ok_or_else(|| AppError::Config("Application state unavailable".to_string()))?;
+        st.update_config(config)
+    })
+    .await
+    .map_err(|e| AppError::Config(format!("Config save worker interrupted: {e}")))??;
 
     if saved.appearance.vibrancy_effect != prev.appearance.vibrancy_effect
         && let Some(window) = app.get_window(MAIN_WINDOW_LABEL)
@@ -111,12 +119,13 @@ pub fn save_config(
         }
     }
 
-    if saved.shortcuts.global_bindings_differ(&prev.shortcuts) {
-        register_global_shortcuts(&app, &saved.shortcuts)?;
+    if saved.shortcuts.global_bindings_differ(&prev.shortcuts)
+        && let Err(err) = register_global_shortcuts(&app, &saved.shortcuts)
+    {
+        eprintln!("[K2YouTube Music] Global shortcut update warning: {err}");
     }
 
     // Only notify the peer webview (avoid echoing stale config back to the caller during rapid slider drags)
-    let source_label = webview.label();
     if source_label != TITLEBAR_WEBVIEW_LABEL {
         let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "config:updated", &saved);
     }

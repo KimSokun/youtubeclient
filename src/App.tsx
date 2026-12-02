@@ -16,6 +16,8 @@ interface PanelHostProps {
   palette: ThemePalette;
   customBgUrl: string | null;
   saveStatus: "idle" | "saving" | "saved" | "error";
+  saveError: string | null;
+  onRetrySave: () => void;
   onConfigChange: (next: AppConfig) => void;
   onCustomBgChange: (url: string | null) => void;
   onPanelChange: (next: OverlayPanel) => void;
@@ -29,6 +31,8 @@ export function PanelHost({
   palette,
   customBgUrl,
   saveStatus,
+  saveError,
+  onRetrySave,
   onConfigChange,
   onCustomBgChange,
   onPanelChange,
@@ -54,6 +58,8 @@ export function PanelHost({
         config={config}
         customBgUrl={customBgUrl}
         saveStatus={saveStatus}
+        saveError={saveError}
+        onRetrySave={onRetrySave}
         onConfigChange={onConfigChange}
         onCustomBgChange={onCustomBgChange}
         onOpenDevices={() => onPanelChange("devices")}

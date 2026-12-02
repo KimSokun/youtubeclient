@@ -68,6 +68,7 @@ function bootstrapYtmLayer(): void {
   let currentPlayback: PlaybackSnapshot = bridge.getSnapshot();
   let activePanel: OverlayPanel = "none";
   let saveStatus: "idle" | "saving" | "saved" | "error" = "idle";
+  let saveError: string | null = null;
 
   // Serialized single-flight persistence queue (prevents slider races and stale overwrite snap-backs)
   let pendingConfigToSave: AppConfig | null = null;
@@ -75,6 +76,39 @@ function bootstrapYtmLayer(): void {
   let saveDebounceTimer: number | null = null;
   let savedBadgeTimer: number | null = null;
   let hasLocalUnsavedEdits = false;
+  let retryCount = 0;
+
+  const sanitizeConfigForIpc = (cfg: AppConfig): AppConfig => ({
+    general: {
+      launch_on_startup: Boolean(cfg.general.launch_on_startup),
+      start_minimized_to_tray: Boolean(cfg.general.start_minimized_to_tray),
+      close_to_tray: Boolean(cfg.general.close_to_tray),
+      audio_output_device_id: String(cfg.general.audio_output_device_id || "default"),
+    },
+    appearance: {
+      ...cfg.appearance,
+      player_bar_visualizer: Boolean(cfg.appearance.player_bar_visualizer),
+      beat_pulse: Boolean(cfg.appearance.beat_pulse),
+      blur_intensity: Math.max(0, Math.min(100, Math.round(Number(cfg.appearance.blur_intensity) || 0))),
+      bg_brightness: Math.max(20, Math.min(100, Math.round(Number(cfg.appearance.bg_brightness) || 85))),
+      custom_bg_enabled: Boolean(cfg.appearance.custom_bg_enabled),
+      custom_bg_blur: Math.max(0, Math.min(80, Math.round(Number(cfg.appearance.custom_bg_blur) || 0))),
+      custom_bg_opacity: Math.max(15, Math.min(100, Math.round(Number(cfg.appearance.custom_bg_opacity) || 85))),
+      custom_bg_on_lyrics: Boolean(cfg.appearance.custom_bg_on_lyrics),
+      custom_css: String(cfg.appearance.custom_css ?? ""),
+    },
+    lyrics: {
+      ...cfg.lyrics,
+      font_size: Math.max(16, Math.min(60, Math.round(Number(cfg.lyrics.font_size) || 28))),
+      blur_inactive_lines: Boolean(cfg.lyrics.blur_inactive_lines),
+      translation_enabled: Boolean(cfg.lyrics.translation_enabled),
+      target_language: String(cfg.lyrics.target_language || "en"),
+    },
+    shortcuts: {
+      ...DEFAULT_CONFIG.shortcuts,
+      ...cfg.shortcuts,
+    },
+  });
 
   let shadowRoot: ShadowRoot | null = null;
   let panelMount: HTMLDivElement | null = null;
@@ -139,15 +173,17 @@ function bootstrapYtmLayer(): void {
       return;
     }
 
-    const payload = pendingConfigToSave;
+    const payload = sanitizeConfigForIpc(pendingConfigToSave);
     pendingConfigToSave = null;
     saveInFlight = true;
     saveStatus = "saving";
+    saveError = null;
     if (activePanel !== "none") renderOverlay();
 
     void invoke<AppConfig>("save_config", { config: payload })
       .then((saved) => {
         saveInFlight = false;
+        retryCount = 0;
         if (pendingConfigToSave) {
           // A newer edit arrived while saving; flush it immediately without reverting UI
           flushConfigSave();
@@ -156,6 +192,7 @@ function bootstrapYtmLayer(): void {
         hasLocalUnsavedEdits = false;
         currentConfig = saved;
         saveStatus = "saved";
+        saveError = null;
         if (savedBadgeTimer !== null) {
           window.clearTimeout(savedBadgeTimer);
         }
@@ -170,13 +207,38 @@ function bootstrapYtmLayer(): void {
       })
       .catch((err) => {
         saveInFlight = false;
-        console.error("[K2YouTube Music] Failed to save config:", err);
+        const detail =
+          typeof err === "string"
+            ? err
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        console.error("[K2YouTube Music] Failed to save config:", detail);
+
+        // Auto-retry once on transient IPC / filesystem hiccups before surfacing error
+        if (!pendingConfigToSave && retryCount < 1) {
+          retryCount += 1;
+          pendingConfigToSave = payload;
+          window.setTimeout(() => {
+            flushConfigSave();
+          }, 350);
+          return;
+        }
+
+        retryCount = 0;
         saveStatus = "error";
+        saveError = detail;
         if (activePanel !== "none") renderOverlay();
         if (pendingConfigToSave) {
           flushConfigSave();
         }
       });
+  };
+
+  const handleRetrySave = () => {
+    retryCount = 0;
+    pendingConfigToSave = currentConfig;
+    flushConfigSave();
   };
 
   const scheduleConfigSave = (next: AppConfig) => {
@@ -252,6 +314,8 @@ function bootstrapYtmLayer(): void {
           palette={currentPalette}
           customBgUrl={currentCustomBg}
           saveStatus={saveStatus}
+          saveError={saveError}
+          onRetrySave={handleRetrySave}
           onConfigChange={handleConfigChange}
           onCustomBgChange={handleCustomBgChange}
           onPanelChange={handlePanelChange}
