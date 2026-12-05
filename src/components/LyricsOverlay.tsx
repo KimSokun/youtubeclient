@@ -8,6 +8,8 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ChevronLeft,
+  ChevronRight,
   Disc3,
   Languages,
   ListMusic,
@@ -51,6 +53,7 @@ import {
 } from "../ytm-bridge";
 import { MusicVisualizer } from "./MusicVisualizer";
 import { useDialogA11y } from "../hooks/useDialogA11y";
+import { useArtworkSwipeGesture } from "../hooks/useArtworkSwipeGesture";
 
 interface LyricsOverlayProps {
   mode: "lyrics_full" | "lyrics_split";
@@ -84,6 +87,10 @@ function formatTime(ms: number): string {
 
 function sendPlayback(command: PlaybackAction): void {
   void invoke("control_playback", { command }).catch(() => {});
+}
+
+function triggerTrackDirection(direction: "previous" | "next"): void {
+  sendPlayback({ action: direction });
 }
 
 interface ActiveLineWordsProps {
@@ -251,6 +258,7 @@ function ArtworkShowcase({
     animationPlayState: playback.is_playing ? "running" : "paused",
   };
   const showHalo = visualizerStyle === "radial_halo";
+  const swipe = useArtworkSwipeGesture(triggerTrackDirection);
 
   const renderArtworkVisual = () => {
     if (artworkStyle === "vinyl") {
@@ -572,7 +580,54 @@ function ArtworkShowcase({
               />
             </div>
           ) : null}
-          <div className="relative z-10 w-full">{renderArtworkVisual()}</div>
+          <div className="relative z-10 w-full">
+            <div
+              role="group"
+              aria-label="Album artwork — drag or scroll left and right to switch songs"
+              tabIndex={0}
+              {...swipe.handlers}
+              style={swipe.containerStyle}
+              className="group relative w-full select-none rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-grab active:cursor-grabbing"
+            >
+              {renderArtworkVisual()}
+
+              {swipe.pendingDirection ? (
+                <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center">
+                  <span className="k2-glass-surface rounded-full border border-white/25 bg-black/72 px-3 py-1 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+                    {swipe.pendingDirection === "previous"
+                      ? "← Previous Song"
+                      : "Next Song →"}
+                  </span>
+                </div>
+              ) : null}
+
+              <button
+                type="button"
+                aria-label="Previous song"
+                title="Previous song (scroll/drag right)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  swipe.triggerTrackSwitch("previous");
+                }}
+                className="k2-glass-surface absolute top-1/2 -left-4 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-black/80 active:scale-90 transition-all cursor-pointer"
+              >
+                <ChevronLeft aria-hidden="true" className="h-4.5 w-4.5" />
+              </button>
+
+              <button
+                type="button"
+                aria-label="Next song"
+                title="Next song (scroll/drag left)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  swipe.triggerTrackSwitch("next");
+                }}
+                className="k2-glass-surface absolute top-1/2 -right-4 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-black/80 active:scale-90 transition-all cursor-pointer"
+              >
+                <ChevronRight aria-hidden="true" className="h-4.5 w-4.5" />
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="mt-5 w-full text-left">
@@ -635,6 +690,7 @@ export function LyricsOverlay({
 
   const isFull = mode === "lyrics_full";
   useDialogA11y(overlayRef, undefined, false, isFull);
+  const compactSwipe = useArtworkSwipeGesture(triggerTrackDirection);
 
   const trackId = `${playback.title.trim()}::${playback.artist.trim()}::${playback.album.trim()}`;
 
@@ -1679,7 +1735,14 @@ export function LyricsOverlay({
             getLivePositionMs={getLivePositionMs}
           />
         ) : isCinema ? (
-          <div className="shrink-0 mt-1 mb-2 flex items-center gap-3 rounded-full border border-white/12 bg-black/28 px-4 py-2 backdrop-blur-md max-w-full">
+          <div
+            {...compactSwipe.handlers}
+            style={compactSwipe.containerStyle}
+            tabIndex={0}
+            aria-label="Current track — drag or scroll left and right to switch songs"
+            title="Drag or scroll left/right to switch songs"
+            className="shrink-0 mt-1 mb-2 flex items-center gap-3 rounded-full border border-white/12 bg-black/28 px-4 py-2 backdrop-blur-md max-w-full select-none cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+          >
             <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-white/10 ring-1 ring-white/20">
               {playback.cover_url ? (
                 <img
@@ -1703,7 +1766,14 @@ export function LyricsOverlay({
             </div>
           </div>
         ) : (
-          <div className="shrink-0 flex items-center gap-3.5 pb-3.5 border-b border-white/10">
+          <div
+            {...compactSwipe.handlers}
+            style={compactSwipe.containerStyle}
+            tabIndex={0}
+            aria-label="Current track — drag or scroll left and right to switch songs"
+            title="Drag or scroll left/right to switch songs"
+            className="shrink-0 flex items-center gap-3.5 pb-3.5 border-b border-white/10 select-none cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded-lg"
+          >
             <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-white/10 ring-1 ring-white/15">
               {playback.cover_url ? (
                 <img

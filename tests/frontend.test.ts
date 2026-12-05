@@ -16,6 +16,12 @@ import {
   ARTWORK_STYLE_OPTIONS,
   TRANSLATE_LANGUAGES,
 } from "../src/types/ipc.ts";
+import {
+  clampRubberBandDrag,
+  createWheelGestureState,
+  resolvePointerSwipeTrackSwitch,
+  resolveWheelTrackSwitch,
+} from "../src/utils/artwork-gesture.ts";
 import { buildTrackIdentity, didTrackIdentityChange } from "../src/ytm-bridge.ts";
 
 test("TRANSLATE_LANGUAGES starts with Khmer and English for quick picker", () => {
@@ -109,4 +115,23 @@ test("ARTWORK_STYLE_OPTIONS exposes all 9 unique artwork styles", () => {
   assert.ok(ids.has("glass_prism"));
   assert.ok(ids.has("polaroid_frame"));
   assert.ok(ids.has("cassette_deck"));
+});
+
+test("artwork gesture helpers resolve horizontal swipe and wheel switching with inertia cooldown", () => {
+  assert.equal(resolvePointerSwipeTrackSwitch(-64, 5, 0.2), "next");
+  assert.equal(resolvePointerSwipeTrackSwitch(64, -8, 0.2), "previous");
+  assert.equal(resolvePointerSwipeTrackSwitch(-12, 4, 0.1), null);
+  assert.equal(resolvePointerSwipeTrackSwitch(12, 48, 0.9), null);
+  assert.equal(resolvePointerSwipeTrackSwitch(-28, 0, -0.7), "next");
+  assert.equal(clampRubberBandDrag(150, 100), 114);
+  assert.equal(clampRubberBandDrag(-150, 100), -114);
+
+  const wheel = createWheelGestureState();
+  // Pure vertical wheel must not skip songs
+  assert.equal(resolveWheelTrackSwitch(wheel, 0, 60, false, 1000), null);
+  // Horizontal scroll right (deltaX > 0) advances one track, then cooldown blocks momentum tail
+  assert.equal(resolveWheelTrackSwitch(wheel, 45, 0, false, 1050), "next");
+  assert.equal(resolveWheelTrackSwitch(wheel, 55, 0, false, 1120), null);
+  // Shift + vertical wheel also scrolls horizontally after cooldown expires
+  assert.equal(resolveWheelTrackSwitch(wheel, 0, -50, true, 1650), "previous");
 });
