@@ -21,6 +21,7 @@ import {
   buildOrbitCarouselNodes,
   clampRubberBandDrag,
   createWheelGestureState,
+  findQueueCenter,
   resolvePointerSwipeTrackSwitch,
   resolveWheelTrackSwitch,
 } from "../src/utils/artwork-gesture.ts";
@@ -145,6 +146,29 @@ test("buildOrbitCarouselNodes places active track in front and revolves smoothly
     60,
   );
   assert.notEqual(dragged[0]!.xPercent, 0);
+});
+
+test("findQueueCenter never guesses neighbors when the playing song is not identifiable", () => {
+  const q = (title: string, selected = false, index = 0) => ({
+    index,
+    title,
+    artist: "Manith",
+    coverUrl: null,
+    selected,
+  });
+  // Stale `selected` on old row must lose to the row matching the playing title
+  const queue = [q("Old Song", true, 0), q("មិនល្អគ្រប់គ្រាន់", false, 1), q("Next One", false, 2)];
+  assert.equal(findQueueCenter(queue, "  មិនល្អគ្រប់គ្រាន់ "), 1);
+  // Unknown title + multiple selected rows => uncertain
+  assert.equal(findQueueCenter([q("A", true), q("B", true)], "Zzz"), -1);
+  // Unknown center => side wings stay empty instead of showing a wrong "next" song
+  const slots = buildCoverFlowSlots([q("A"), q("B")], {
+    title: "Zzz",
+    artist: "",
+    coverUrl: null,
+  });
+  assert.equal(slots.find((s) => s.offset === 1)?.queueIndex, null);
+  assert.equal(slots.find((s) => s.offset === -1)?.queueIndex, null);
 });
 
 test("buildCoverFlowSlots centers active queue item with 2 tilted wings on each side", () => {

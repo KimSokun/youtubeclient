@@ -118,6 +118,37 @@ export interface CoverFlowSlot {
 
 const COVER_FLOW_OFFSETS: readonly (-2 | -1 | 0 | 1 | 2)[] = [-2, -1, 0, 1, 2];
 
+function normalizeTrackTitle(raw: string): string {
+  return raw.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * Locates the currently playing track inside the queue. Prefers an item that is both
+ * marked selected AND matches the playing title, then any exact title match, then a lone
+ * selected item. Returns `-1` when uncertain so the carousel never shows a guessed neighbor.
+ */
+export function findQueueCenter(
+  queue: readonly CoverFlowQueueEntry[],
+  playbackTitle: string,
+): number {
+  const needle = normalizeTrackTitle(playbackTitle);
+  if (needle) {
+    const selectedMatch = queue.findIndex(
+      (q) => q.selected && normalizeTrackTitle(q.title) === needle,
+    );
+    if (selectedMatch >= 0) return selectedMatch;
+    const titleMatch = queue.findIndex(
+      (q) => normalizeTrackTitle(q.title) === needle,
+    );
+    if (titleMatch >= 0) return titleMatch;
+  }
+  const selected = queue.filter((q) => q.selected);
+  if (selected.length === 1) {
+    return queue.findIndex((q) => q.selected);
+  }
+  return -1;
+}
+
 /**
  * Resolves the 5-card 3D Cover Flow window (`-2, -1, 0, +1, +2`) centered on the
  * currently playing track in YouTube Music's queue, leaving empty edges as frosted silhouettes.
@@ -126,11 +157,7 @@ export function buildCoverFlowSlots(
   queue: readonly CoverFlowQueueEntry[],
   playback: CoverFlowPlaybackInfo,
 ): CoverFlowSlot[] {
-  let centerPos = queue.findIndex((q) => q.selected);
-  if (centerPos < 0 && playback.title.trim()) {
-    const needle = playback.title.trim().toLowerCase();
-    centerPos = queue.findIndex((q) => q.title.trim().toLowerCase() === needle);
-  }
+  const centerPos = findQueueCenter(queue, playback.title);
 
   return COVER_FLOW_OFFSETS.map((offset) => {
     if (offset === 0) {
@@ -144,12 +171,8 @@ export function buildCoverFlowSlots(
       };
     }
 
-    let neighbor: CoverFlowQueueEntry | undefined;
-    if (centerPos >= 0) {
-      neighbor = queue[centerPos + offset];
-    } else if (offset > 0 && queue.length > 0) {
-      neighbor = queue[offset - 1];
-    }
+    const neighbor: CoverFlowQueueEntry | undefined =
+      centerPos >= 0 ? queue[centerPos + offset] : undefined;
 
     if (!neighbor) {
       return {
@@ -199,11 +222,7 @@ export function buildOrbitCarouselNodes(
   playback: CoverFlowPlaybackInfo,
   orbitBiasDeg = 0,
 ): OrbitCarouselNode[] {
-  let centerPos = queue.findIndex((q) => q.selected);
-  if (centerPos < 0 && playback.title.trim()) {
-    const needle = playback.title.trim().toLowerCase();
-    centerPos = queue.findIndex((q) => q.title.trim().toLowerCase() === needle);
-  }
+  const centerPos = findQueueCenter(queue, playback.title);
 
   return ORBIT_RING_OFFSETS.map((ringOffset, i) => {
     let queueIndex: number | null = null;
@@ -219,11 +238,7 @@ export function buildOrbitCarouselNodes(
       coverUrl = playback.coverUrl ?? centerItem?.coverUrl ?? null;
     } else {
       const neighbor =
-        centerPos >= 0
-          ? queue[centerPos + ringOffset]
-          : ringOffset > 0 && queue.length > 0
-            ? queue[ringOffset - 1]
-            : undefined;
+        centerPos >= 0 ? queue[centerPos + ringOffset] : undefined;
       if (neighbor) {
         queueIndex = neighbor.index;
         title = neighbor.title;

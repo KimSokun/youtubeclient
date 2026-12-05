@@ -155,10 +155,15 @@ export function readYtmQueueItems(): YtmQueueItem[] {
         ?.textContent ?? ""
     ).trim();
     const coverUrl = readQueueItemCoverUrl(node as PolymerQueueElement);
+    const btnState = node
+      .querySelector("ytmusic-play-button-renderer")
+      ?.getAttribute("state");
     const selected =
       node.hasAttribute("selected") ||
       node.getAttribute("play-button-state") === "playing" ||
-      node.getAttribute("play-button-state") === "paused";
+      node.getAttribute("play-button-state") === "paused" ||
+      btnState === "playing" ||
+      btnState === "paused";
     items.push({
       index,
       title,

@@ -266,7 +266,35 @@ function ArtworkShowcase({
     animationPlayState: playback.is_playing ? "running" : "paused",
   };
   const showHalo = visualizerStyle === "radial_halo";
-  const swipe = useArtworkSwipeGesture(triggerTrackDirection);
+
+  // In carousel modes, Next/Previous must play exactly the neighbor album shown on screen
+  // (YouTube's generic "next" can differ when Autoplay/Automix or shuffle reorders the queue).
+  const isCarouselMode =
+    artworkStyle === "cover_flow" || artworkStyle === "orbit_carousel";
+  const neighborSlots = isCarouselMode
+    ? buildCoverFlowSlots(queueItems, {
+        title: playback.title,
+        artist: playback.artist,
+        coverUrl: playback.cover_url,
+      })
+    : [];
+  const prevQueueIndex =
+    neighborSlots.find((s) => s.offset === -1)?.queueIndex ?? null;
+  const nextQueueIndex =
+    neighborSlots.find((s) => s.offset === 1)?.queueIndex ?? null;
+
+  const handleTrackSwitch = useCallback(
+    (direction: "previous" | "next") => {
+      const target = direction === "next" ? nextQueueIndex : prevQueueIndex;
+      if (target !== null) {
+        onSelectQueueItem(target);
+      } else {
+        triggerTrackDirection(direction);
+      }
+    },
+    [nextQueueIndex, prevQueueIndex, onSelectQueueItem],
+  );
+  const swipe = useArtworkSwipeGesture(handleTrackSwitch);
 
   const renderArtworkVisual = () => {
     if (artworkStyle === "cover_flow") {

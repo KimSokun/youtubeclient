@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "k2youtube_music"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "image",
  "raw-window-handle",
