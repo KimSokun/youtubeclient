@@ -282,7 +282,11 @@ export class PlayerBarVisualizer {
       }
     }
 
-    if ((playing && volGain > 0) || maxLevel > 0.015) {
+    const reducedMotion = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+
+    if (!reducedMotion && ((playing && volGain > 0) || maxLevel > 0.015)) {
       this.rafId = window.requestAnimationFrame(this.renderLoop);
     }
   };

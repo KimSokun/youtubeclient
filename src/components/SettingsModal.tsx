@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Cast,
@@ -6,10 +6,10 @@ import {
   Image as ImageIcon,
   Keyboard,
   Languages,
+  type LucideIcon,
   Palette,
   RotateCcw,
   Search,
-  Settings,
   ShieldCheck,
   Sliders,
   Trash2,
@@ -26,6 +26,7 @@ import {
   type LyricsStyleMode,
   type ShortcutSettings,
   type ThemeMode,
+  type ThemePalette,
   type UiStyleMode,
   type VibrancyMode,
   type VisualizerStyleMode,
@@ -36,6 +37,7 @@ import {
   isSafeGlobalAccelerator,
 } from "../shortcuts";
 import { applyAudioOutputDevice, listAudioOutputDevices } from "../ytm-bridge";
+import { useDialogA11y } from "../hooks/useDialogA11y";
 
 type SettingsTab =
   | "general"
@@ -46,6 +48,7 @@ type SettingsTab =
 
 interface SettingsModalProps {
   config: AppConfig;
+  palette: ThemePalette;
   customBgUrl: string | null;
   saveStatus: "idle" | "saving" | "saved" | "error";
   saveError: string | null;
@@ -208,29 +211,98 @@ function ToggleRow({
   checked: boolean;
   onChange: (value: boolean) => void;
 }) {
+  const titleId = useId();
+  const descId = useId();
   return (
     <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.09] bg-white/[0.055] px-4 py-3.5 hover:bg-white/[0.08] transition-colors">
       <div>
-        <div className="text-sm font-medium text-white">{title}</div>
-        <div className="mt-0.5 text-xs text-white/55">{description}</div>
+        <div id={titleId} className="text-sm font-medium text-white">
+          {title}
+        </div>
+        <div id={descId} className="mt-0.5 text-xs text-zinc-300">
+          {description}
+        </div>
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-labelledby={titleId}
+        aria-describedby={descId}
         onClick={() => onChange(!checked)}
-        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
-          checked ? "bg-white" : "bg-white/18"
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer active:scale-[0.96] ${
+          checked ? "bg-white" : "bg-white/20"
         }`}
       >
         <span
+          aria-hidden="true"
           className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full shadow transition-transform ${
             checked
               ? "translate-x-5 bg-zinc-950"
-              : "translate-x-0 bg-white/90"
+              : "translate-x-0 bg-white/95"
           }`}
         />
       </button>
+    </div>
+  );
+}
+
+function ShortcutRow({
+  field,
+  label,
+  description,
+  value,
+  isRecording,
+  accentColor,
+  onToggleRecord,
+  onClear,
+}: {
+  field: keyof ShortcutSettings;
+  label: string;
+  description: string;
+  value: string;
+  isRecording: boolean;
+  accentColor: string;
+  onToggleRecord: (field: keyof ShortcutSettings, currentlyRecording: boolean) => void;
+  onClear: (field: keyof ShortcutSettings) => void;
+}) {
+  return (
+    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium text-white">{label}</div>
+        <div className="text-xs text-zinc-300 mt-0.5">{description}</div>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          aria-pressed={isRecording}
+          aria-label={`Record shortcut for ${label}, currently ${formatAcceleratorLabel(value)}`}
+          onClick={() => onToggleRecord(field, isRecording)}
+          style={
+            isRecording
+              ? { borderColor: accentColor, backgroundColor: "rgba(255,255,255,0.16)" }
+              : undefined
+          }
+          className={`min-w-[148px] rounded-lg border px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer active:scale-[0.97] ${
+            isRecording
+              ? "text-white animate-pulse"
+              : "border-white/18 bg-black/45 text-zinc-100 hover:border-white/35"
+          }`}
+        >
+          {isRecording ? "Press keys… (Esc)" : formatAcceleratorLabel(value)}
+        </button>
+        {value ? (
+          <button
+            type="button"
+            title="Clear shortcut"
+            aria-label={`Clear ${label} shortcut`}
+            onClick={() => onClear(field)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.07] text-zinc-300 hover:bg-white/15 hover:text-white transition-colors cursor-pointer active:scale-[0.95]"
+          >
+            <X aria-hidden="true" className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -340,6 +412,7 @@ const GLOBAL_SHORTCUT_ROWS: ReadonlyArray<
 
 export function SettingsModal({
   config,
+  palette,
   customBgUrl,
   saveStatus,
   saveError,
@@ -349,6 +422,7 @@ export function SettingsModal({
   onOpenDevices,
   onClose,
 }: SettingsModalProps) {
+  const accentColor = palette.accent_color || "#f43f5e";
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
   const [searchQuery, setSearchQuery] = useState("");
   const [cssDraft, setCssDraft] = useState(config.appearance.custom_css);
@@ -362,6 +436,8 @@ export function SettingsModal({
   const [accountInfo, setAccountInfo] = useState<AccountInfo | null>(null);
   const [audioDevices, setAudioDevices] = useState<AudioOutputDevice[]>([]);
   const [clearingCache, setClearingCache] = useState(false);
+  const [confirmClearCache, setConfirmClearCache] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -389,21 +465,19 @@ export function SettingsModal({
 
   const handleClose = () => {
     commitCssIfDirty();
+    setConfirmClearCache(false);
     onClose();
   };
 
   const handleCloseRef = useRef(handleClose);
   handleCloseRef.current = handleClose;
 
-  // Close settings with Escape when not recording a shortcut (stable listener, zero churn)
-  useEffect(() => {
-    if (recordingKey) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") handleCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [recordingKey]);
+  const handleEscapeFromDialog = useCallback(() => {
+    handleCloseRef.current();
+  }, []);
+
+  // Accessible dialog focus management, Tab trapping, and Escape dismissal (skipped while recording a shortcut)
+  useDialogA11y(dialogRef, handleEscapeFromDialog, Boolean(recordingKey), true);
 
   useEffect(() => {
     window.__K2YTM_RECORDING_SHORTCUT__ = Boolean(recordingKey);
@@ -530,7 +604,7 @@ export function SettingsModal({
     id: SettingsTab;
     label: string;
     keywords: string;
-    icon: typeof Settings;
+    icon: LucideIcon;
   }> = [
     {
       id: "general",
@@ -586,13 +660,23 @@ export function SettingsModal({
     filteredThemes.length > 0 ? filteredThemes : THEME_CARDS;
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex overflow-hidden bg-black/48 backdrop-blur-2xl text-zinc-100 select-none">
-      {/* Full-bleed ytm-rs Translucent Settings Shell */}
-      <div className="mx-auto flex h-full w-full max-w-[1260px] overflow-hidden">
-        {/* Left Navigation Rail (ytm-rs style with large Settings header & live search) */}
-        <aside className="w-[248px] shrink-0 border-r border-white/[0.08] bg-black/18 px-4 py-6 flex flex-col">
-          <div className="flex items-center justify-between px-2 mb-4">
-            <h1 className="text-2xl font-bold tracking-tight text-white">
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="k2-settings-title"
+      className="k2-glass-surface pointer-events-auto fixed inset-0 z-50 flex overflow-hidden bg-black/55 backdrop-blur-2xl text-zinc-100 select-none"
+    >
+      {/* Full-bleed responsive Settings Shell (adapts cleanly down to 640px minWidth) */}
+      <div className="mx-auto flex h-full w-full max-w-[1260px] flex-col md:flex-row overflow-hidden">
+        {/* Navigation Rail / Compact Top Strip on narrow viewports */}
+        <aside className="w-full md:w-[236px] lg:w-[248px] shrink-0 border-b md:border-b-0 md:border-r border-white/[0.08] bg-black/22 px-4 py-3.5 md:py-6 flex flex-col">
+          <div className="flex items-center justify-between px-1.5 md:px-2 mb-3 md:mb-4">
+            <h1
+              id="k2-settings-title"
+              className="text-xl md:text-2xl font-bold tracking-tight text-white"
+            >
               Settings
             </h1>
             <button
@@ -600,17 +684,24 @@ export function SettingsModal({
               onClick={handleClose}
               title="Back to Music (Esc)"
               aria-label="Close Settings"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/75 hover:bg-white/18 hover:text-white transition-colors cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.1] text-white/85 hover:bg-white/20 hover:text-white transition-colors cursor-pointer active:scale-[0.95]"
             >
-              <X className="h-4 w-4" />
+              <X aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
 
-          {/* Search Settings input (just like ytm-rs 00:07!) */}
-          <div className="relative mb-4">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-white/45" />
+          {/* Search Settings input */}
+          <div className="relative mb-3 md:mb-4">
+            <label htmlFor="k2-settings-search" className="sr-only">
+              Search settings
+            </label>
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-white/60"
+            />
             <input
-              type="text"
+              id="k2-settings-search"
+              type="search"
               value={searchQuery}
               onChange={(e) => {
                 const q = e.target.value;
@@ -625,89 +716,104 @@ export function SettingsModal({
                   if (firstMatch) setActiveTab(firstMatch.id);
                 }
               }}
-              placeholder="Search settings..."
-              className="w-full rounded-xl border border-white/10 bg-white/[0.07] py-2 pr-3 pl-8 text-xs text-white placeholder:text-white/40 focus:border-white/30 focus:bg-white/[0.1] focus:outline-none"
+              placeholder="Search settings…"
+              className="w-full rounded-xl border border-white/12 bg-white/[0.08] py-2 pr-3 pl-8 text-xs text-white placeholder:text-white/60 focus:border-white/40 focus:bg-white/[0.12] focus:outline-none"
             />
           </div>
 
-          <nav className="flex flex-col gap-1 flex-1 overflow-y-auto pulse-settings-scroll">
+          <nav
+            role="tablist"
+            aria-label="Settings sections"
+            className="flex md:flex-col gap-1 overflow-x-auto md:overflow-x-visible md:flex-1 md:overflow-y-auto pulse-settings-scroll pb-1 md:pb-0"
+          >
             {(visibleTabs.length > 0 ? visibleTabs : tabs).map((tab) => {
               const Icon = tab.icon;
               const selected = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
+                  id={`k2-tab-${tab.id}`}
                   type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls="k2-settings-tabpanel"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors cursor-pointer ${
+                  className={`flex shrink-0 md:shrink items-center gap-2 md:gap-2.5 rounded-xl px-3 py-2 md:py-2.5 text-left text-xs md:text-sm font-medium transition-colors cursor-pointer active:scale-[0.98] ${
                     selected
-                      ? "bg-white/15 text-white shadow-sm"
-                      : "text-white/65 hover:bg-white/[0.07] hover:text-white"
+                      ? "bg-white/18 text-white shadow-sm"
+                      : "text-white/75 hover:bg-white/[0.08] hover:text-white"
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
                   <span className="truncate">{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="pt-3 border-t border-white/[0.08] px-2 space-y-1">
-            <div className="flex items-center justify-between text-xs font-semibold text-white/85">
+          <div className="hidden md:block pt-3 border-t border-white/[0.08] px-2 space-y-1">
+            <div className="flex items-center justify-between text-xs font-semibold text-white/90">
               <span>K2YouTube Music</span>
-              <span className="text-[11px] font-normal text-white/45">
-                v0.2.3
+              <span className="text-[11px] font-normal text-zinc-300">
+                v0.2.4
               </span>
             </div>
-            <div className="flex items-center justify-between text-[11px] text-white/55">
+            <div className="flex items-center justify-between text-[11px] text-zinc-300">
               <span>Developed by Kun</span>
-              <span className="text-white/40">Esc</span>
+              <span>Esc</span>
             </div>
           </div>
         </aside>
 
         {/* Right Scrollable Settings Canvas */}
-        <section className="flex-1 flex flex-col min-w-0">
-          <header className="flex items-center justify-between border-b border-white/[0.08] px-8 py-5">
+        <section
+          id="k2-settings-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`k2-tab-${activeTab}`}
+          className="flex-1 flex flex-col min-w-0 min-h-0"
+        >
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-4 sm:px-6 md:px-8 py-4 md:py-5">
             <div>
-              <h2 className="text-lg font-semibold text-white">
+              <h2 className="text-base md:text-lg font-semibold text-white">
                 {tabs.find((t) => t.id === activeTab)?.label}
               </h2>
-              <p className="text-xs text-white/50 mt-0.5">
+              <p className="text-xs text-zinc-300 mt-0.5">
                 Changes apply live to YouTube Music without reloading.
               </p>
             </div>
             <div className="flex items-center gap-2.5">
-              {saveStatus === "saving" ? (
-                <span className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-medium text-white/75">
-                  Saving...
-                </span>
-              ) : saveStatus === "saved" ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 px-3 py-1 text-[11px] font-semibold text-emerald-200">
-                  <Check className="h-3 w-3" />
-                  Saved
-                </span>
-              ) : saveStatus === "error" ? (
-                <button
-                  type="button"
-                  onClick={onRetrySave}
-                  title={saveError ?? "Click to retry saving settings"}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/25 border border-rose-400/40 px-3 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/35 transition-colors cursor-pointer"
-                >
-                  <span>Save error — Retry</span>
-                </button>
-              ) : null}
+              <div role="status" aria-live="polite">
+                {saveStatus === "saving" ? (
+                  <span className="rounded-full bg-white/12 px-3 py-1 text-[11px] font-medium text-white/90">
+                    Saving…
+                  </span>
+                ) : saveStatus === "saved" ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/35 px-3 py-1 text-[11px] font-semibold text-emerald-200">
+                    <Check aria-hidden="true" className="h-3 w-3" />
+                    Saved
+                  </span>
+                ) : saveStatus === "error" ? (
+                  <button
+                    type="button"
+                    onClick={onRetrySave}
+                    title={saveError ?? "Click to retry saving settings"}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/25 border border-rose-400/45 px-3 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/35 transition-colors cursor-pointer"
+                  >
+                    <span>Save error — Retry</span>
+                  </button>
+                ) : null}
+              </div>
               <button
                 type="button"
                 onClick={handleClose}
-                className="rounded-full bg-white/[0.1] px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
+                className="rounded-full bg-white/14 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/24 transition-colors cursor-pointer active:scale-[0.97]"
               >
                 Done
               </button>
             </div>
           </header>
 
-          <div className="pulse-settings-scroll flex-1 overflow-y-auto px-8 py-6 space-y-6">
+          <div className="pulse-settings-scroll flex-1 overflow-y-auto px-4 sm:px-6 md:px-8 py-5 md:py-6 space-y-6">
             {/* TAB 1: GENERAL */}
             {activeTab === "general" && (
               <div className="space-y-3">
@@ -759,20 +865,21 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       Themes ({THEME_CARDS.length} Curated Styles)
                     </div>
-                    <span className="text-xs text-white/50">
+                    <span className="text-xs text-zinc-300">
                       Active:{" "}
                       {THEME_CARDS.find(
                         (c) => c.id === config.appearance.theme,
                       )?.name ?? "Dynamic Background"}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 xl:grid-cols-3 gap-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
                     {themesToRender.map((card) => {
                       const active = config.appearance.theme === card.id;
                       return (
                         <button
                           key={card.id}
                           type="button"
+                          aria-pressed={active}
                           onClick={() =>
                             onConfigChange({
                               ...config,
@@ -782,7 +889,7 @@ export function SettingsModal({
                               },
                             })
                           }
-                          className={`group text-left rounded-2xl border p-2.5 transition-all cursor-pointer ${
+                          className={`group text-left rounded-2xl border p-2.5 transition-all cursor-pointer active:scale-[0.985] ${
                             active
                               ? "border-white bg-white/14 ring-2 ring-white/55 shadow-lg"
                               : "border-white/10 bg-white/[0.05] hover:border-white/28 hover:bg-white/[0.09]"
@@ -790,6 +897,7 @@ export function SettingsModal({
                         >
                           {/* 16:9 Realistic Mini-Player App Preview */}
                           <div
+                            aria-hidden="true"
                             className="relative aspect-[16/9] w-full rounded-xl overflow-hidden border border-white/12 mb-2.5 flex flex-col justify-between p-2"
                             style={{ background: card.previewBg }}
                           >
@@ -832,7 +940,7 @@ export function SettingsModal({
 
                             {active ? (
                               <span className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-white text-zinc-950 shadow">
-                                <Check className="h-3 w-3 stroke-[2.5]" />
+                                <Check aria-hidden="true" className="h-3 w-3 stroke-[2.5]" />
                               </span>
                             ) : null}
                           </div>
@@ -840,7 +948,7 @@ export function SettingsModal({
                             <div className="text-xs font-semibold text-white truncate">
                               {card.name}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-white/55 leading-snug line-clamp-1">
+                            <div className="mt-0.5 text-[11px] text-zinc-300 leading-snug line-clamp-1">
                               {card.desc}
                             </div>
                           </div>
@@ -851,15 +959,19 @@ export function SettingsModal({
                 </div>
 
                 {/* Custom Background Photo Wallpaper */}
-                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4 space-y-3.5">
-                  <div className="flex items-center justify-between gap-3">
+                <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <ImageIcon className="h-4 w-4 text-rose-400" />
+                      <ImageIcon
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0"
+                        style={{ color: accentColor }}
+                      />
                       <div>
                         <div className="text-sm font-semibold text-white">
                           Custom Background Photo
                         </div>
-                        <div className="text-xs text-zinc-400">
+                        <div className="text-xs text-zinc-300">
                           Choose any photo from your computer or paste an HTTPS
                           image URL.
                         </div>
@@ -883,18 +995,19 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-400 transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer active:scale-[0.97]"
                       >
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>Choose Photo</span>
+                        <Upload aria-hidden="true" className="h-3.5 w-3.5" />
+                        <span>Choose Photo…</span>
                       </button>
                       {customBgUrl ? (
                         <button
                           type="button"
+                          aria-label="Remove custom background photo"
                           onClick={() => void handleClearPhoto()}
-                          className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-rose-500/30 hover:text-rose-200 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-rose-500/30 hover:text-rose-200 transition-colors cursor-pointer active:scale-[0.97]"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
                           <span>Remove</span>
                         </button>
                       ) : null}
@@ -903,31 +1016,41 @@ export function SettingsModal({
 
                   {/* URL Input */}
                   <div className="flex gap-2">
+                    <label htmlFor="k2-photo-url" className="sr-only">
+                      Custom photo HTTPS image URL
+                    </label>
                     <input
+                      id="k2-photo-url"
                       type="url"
                       value={photoUrlInput}
                       onChange={(e) => setPhotoUrlInput(e.target.value)}
-                      placeholder="Or paste https://... image URL"
-                      className="flex-1 rounded-lg border border-white/12 bg-black/40 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-rose-400 focus:outline-none"
+                      placeholder="Or paste https://… image URL"
+                      className="flex-1 rounded-lg border border-white/14 bg-black/45 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-400 focus:border-white/50 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => void handlePhotoUrlSave()}
-                      className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-white/20 transition-colors cursor-pointer"
+                      className="rounded-lg bg-white/12 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-white/22 transition-colors cursor-pointer active:scale-[0.97]"
                     >
                       Use URL
                     </button>
                   </div>
 
                   {photoStatus ? (
-                    <p className="text-xs text-rose-300">{photoStatus}</p>
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="text-xs text-zinc-200"
+                    >
+                      {photoStatus}
+                    </p>
                   ) : null}
 
                   {customBgUrl ? (
                     <div className="space-y-3 pt-1">
                       {/* Quick 1-click Photo Style Presets */}
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[11px] font-medium text-zinc-400 mr-1">
+                        <span className="text-[11px] font-medium text-zinc-300 mr-1">
                           Style Preset:
                         </span>
                         {(
@@ -943,6 +1066,7 @@ export function SettingsModal({
                             <button
                               key={preset.label}
                               type="button"
+                              aria-pressed={active}
                               onClick={() =>
                                 onConfigChange({
                                   ...config,
@@ -954,9 +1078,9 @@ export function SettingsModal({
                                   },
                                 })
                               }
-                              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer active:scale-[0.97] ${
                                 active
-                                  ? "bg-rose-500 text-white"
+                                  ? "bg-white text-zinc-950 shadow-sm"
                                   : "bg-white/10 text-zinc-200 hover:bg-white/18"
                               }`}
                             >
@@ -985,11 +1109,15 @@ export function SettingsModal({
                           />
                         </div>
                         <div className="flex-1 space-y-2">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="text-zinc-300">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <label
+                              htmlFor="k2-photo-opacity"
+                              className="text-zinc-200 tabular-nums"
+                            >
                               Photo Opacity ({config.appearance.custom_bg_opacity}%)
-                            </span>
+                            </label>
                             <input
+                              id="k2-photo-opacity"
                               type="range"
                               min={15}
                               max={100}
@@ -1003,14 +1131,19 @@ export function SettingsModal({
                                   },
                                 })
                               }
-                              className="w-40 accent-rose-500 cursor-pointer"
+                              style={{ accentColor }}
+                              className="w-36 sm:w-40 cursor-pointer"
                             />
                           </div>
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="text-zinc-300">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <label
+                              htmlFor="k2-photo-blur"
+                              className="text-zinc-200 tabular-nums"
+                            >
                               Photo Blur ({config.appearance.custom_bg_blur}px)
-                            </span>
+                            </label>
                             <input
+                              id="k2-photo-blur"
                               type="range"
                               min={0}
                               max={80}
@@ -1024,7 +1157,8 @@ export function SettingsModal({
                                   },
                                 })
                               }
-                              className="w-40 accent-rose-500 cursor-pointer"
+                              style={{ accentColor }}
+                              className="w-36 sm:w-40 cursor-pointer"
                             />
                           </div>
                         </div>
@@ -1065,12 +1199,12 @@ export function SettingsModal({
                 </div>
 
                 {/* Music Visual Styles (Visualizers, Artwork Showcase & Beat Pulse) */}
-                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4 space-y-4">
+                <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4 space-y-4">
                   <div>
                     <div className="text-sm font-semibold text-white">
                       Music Visualizer Style (60 FPS)
                     </div>
-                    <div className="text-xs text-zinc-400 mt-0.5 mb-3">
+                    <div className="text-xs text-zinc-300 mt-0.5 mb-3">
                       Live audio-reactive canvas visuals in Now Playing, Lyrics,
                       and Player Bar.
                     </div>
@@ -1082,6 +1216,7 @@ export function SettingsModal({
                           <button
                             key={vis.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() =>
                               onConfigChange({
                                 ...config,
@@ -1091,16 +1226,24 @@ export function SettingsModal({
                                 },
                               })
                             }
-                            className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                            style={
                               active
-                                ? "border-rose-400 bg-rose-500/20 text-white"
-                                : "border-white/8 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.08]"
+                                ? {
+                                    borderColor: accentColor,
+                                    backgroundColor: "rgba(255, 255, 255, 0.14)",
+                                  }
+                                : undefined
+                            }
+                            className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer active:scale-[0.98] ${
+                              active
+                                ? "text-white ring-1 ring-white/40"
+                                : "border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09]"
                             }`}
                           >
                             <div className="text-xs font-semibold">
                               {vis.name}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-zinc-400 leading-snug">
+                            <div className="mt-0.5 text-[11px] text-zinc-300 leading-snug">
                               {vis.desc}
                             </div>
                           </button>
@@ -1113,7 +1256,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       Now Playing Artwork Showcase
                     </div>
-                    <div className="text-xs text-zinc-400 mt-0.5 mb-3">
+                    <div className="text-xs text-zinc-300 mt-0.5 mb-3">
                       Choose how album artwork animates inside Full-Screen
                       Lyrics.
                     </div>
@@ -1125,6 +1268,7 @@ export function SettingsModal({
                           <button
                             key={art.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() =>
                               onConfigChange({
                                 ...config,
@@ -1134,16 +1278,24 @@ export function SettingsModal({
                                 },
                               })
                             }
-                            className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                            style={
                               active
-                                ? "border-rose-400 bg-rose-500/20 text-white"
-                                : "border-white/8 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.08]"
+                                ? {
+                                    borderColor: accentColor,
+                                    backgroundColor: "rgba(255, 255, 255, 0.14)",
+                                  }
+                                : undefined
+                            }
+                            className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer active:scale-[0.98] ${
+                              active
+                                ? "text-white ring-1 ring-white/40"
+                                : "border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09]"
                             }`}
                           >
                             <div className="text-xs font-semibold">
                               {art.name}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-zinc-400 leading-snug">
+                            <div className="mt-0.5 text-[11px] text-zinc-300 leading-snug">
                               {art.desc}
                             </div>
                           </button>
@@ -1186,72 +1338,81 @@ export function SettingsModal({
 
                 {/* UI Surface Style & Windows Backdrop */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4">
+                  <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4">
                     <div className="text-sm font-medium text-white">
                       UI Corner Style
                     </div>
-                    <div className="text-xs text-zinc-400 mt-0.5 mb-3">
+                    <div className="text-xs text-zinc-300 mt-0.5 mb-3">
                       Controls card, thumbnail, and chip roundness.
                     </div>
                     <div className="flex gap-1.5">
                       {(["sharp", "rounded", "pill"] as UiStyleMode[]).map(
-                        (st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() =>
-                              onConfigChange({
-                                ...config,
-                                appearance: {
-                                  ...config.appearance,
-                                  ui_style: st,
-                                },
-                              })
-                            }
-                            className={`flex-1 rounded-lg py-1.5 text-xs font-medium capitalize transition-colors cursor-pointer ${
-                              config.appearance.ui_style === st
-                                ? "bg-rose-500 text-white"
-                                : "bg-white/8 text-zinc-300 hover:bg-white/15"
-                            }`}
-                          >
-                            {st}
-                          </button>
-                        ),
+                        (st) => {
+                          const active = config.appearance.ui_style === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                onConfigChange({
+                                  ...config,
+                                  appearance: {
+                                    ...config.appearance,
+                                    ui_style: st,
+                                  },
+                                })
+                              }
+                              className={`flex-1 rounded-lg py-1.5 text-xs capitalize transition-colors cursor-pointer active:scale-[0.97] ${
+                                active
+                                  ? "bg-white font-semibold text-zinc-950 shadow-sm"
+                                  : "bg-white/10 font-medium text-zinc-200 hover:bg-white/18"
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          );
+                        },
                       )}
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4">
+                  <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4">
                     <div className="text-sm font-medium text-white">
                       Windows Backdrop
                     </div>
-                    <div className="text-xs text-zinc-400 mt-0.5 mb-3">
+                    <div className="text-xs text-zinc-300 mt-0.5 mb-3">
                       Native DWM glass via window-vibrancy.
                     </div>
                     <div className="flex gap-1.5">
                       {(["mica", "acrylic", "none"] as VibrancyMode[]).map(
-                        (v) => (
-                          <button
-                            key={v}
-                            type="button"
-                            onClick={() =>
-                              onConfigChange({
-                                ...config,
-                                appearance: {
-                                  ...config.appearance,
-                                  vibrancy_effect: v,
-                                },
-                              })
-                            }
-                            className={`flex-1 rounded-lg py-1.5 text-xs font-medium capitalize transition-colors cursor-pointer ${
-                              config.appearance.vibrancy_effect === v
-                                ? "bg-rose-500 text-white"
-                                : "bg-white/8 text-zinc-300 hover:bg-white/15"
-                            }`}
-                          >
-                            {v}
-                          </button>
-                        ),
+                        (v) => {
+                          const active =
+                            config.appearance.vibrancy_effect === v;
+                          return (
+                            <button
+                              key={v}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                onConfigChange({
+                                  ...config,
+                                  appearance: {
+                                    ...config.appearance,
+                                    vibrancy_effect: v,
+                                  },
+                                })
+                              }
+                              className={`flex-1 rounded-lg py-1.5 text-xs capitalize transition-colors cursor-pointer active:scale-[0.97] ${
+                                active
+                                  ? "bg-white font-semibold text-zinc-950 shadow-sm"
+                                  : "bg-white/10 font-medium text-zinc-200 hover:bg-white/18"
+                              }`}
+                            >
+                              {v}
+                            </button>
+                          );
+                        },
                       )}
                     </div>
                   </div>
@@ -1259,16 +1420,20 @@ export function SettingsModal({
 
                 {/* Blur Intensity & Background Brightness Sliders */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4">
+                  <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-medium text-white">
+                      <label
+                        htmlFor="k2-blur-intensity"
+                        className="text-sm font-medium text-white"
+                      >
                         Glass Blur Intensity
-                      </span>
+                      </label>
                       <span className="text-xs font-semibold tabular-nums text-white">
                         {config.appearance.blur_intensity}%
                       </span>
                     </div>
                     <input
+                      id="k2-blur-intensity"
                       type="range"
                       min={0}
                       max={100}
@@ -1282,20 +1447,25 @@ export function SettingsModal({
                           },
                         })
                       }
-                      className="w-full accent-rose-500 cursor-pointer"
+                      style={{ accentColor }}
+                      className="w-full cursor-pointer"
                     />
                   </div>
 
-                  <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4">
+                  <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-medium text-white">
+                      <label
+                        htmlFor="k2-bg-brightness"
+                        className="text-sm font-medium text-white"
+                      >
                         Background Brightness
-                      </span>
+                      </label>
                       <span className="text-xs font-semibold tabular-nums text-white">
                         {config.appearance.bg_brightness}%
                       </span>
                     </div>
                     <input
+                      id="k2-bg-brightness"
                       type="range"
                       min={20}
                       max={100}
@@ -1309,19 +1479,26 @@ export function SettingsModal({
                           },
                         })
                       }
-                      className="w-full accent-rose-500 cursor-pointer"
+                      style={{ accentColor }}
+                      className="w-full cursor-pointer"
                     />
                   </div>
                 </div>
 
                 {/* Custom CSS Editor */}
-                <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4">
+                <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4">
                   <div className="flex items-center justify-between mb-2">
                     <div>
-                      <div className="text-sm font-medium text-white">
+                      <label
+                        htmlFor="k2-custom-css"
+                        className="text-sm font-medium text-white"
+                      >
                         Custom CSS
-                      </div>
-                      <div className="text-xs text-zinc-400">
+                      </label>
+                      <div
+                        id="k2-custom-css-desc"
+                        className="text-xs text-zinc-300"
+                      >
                         Injected live into YouTube Music without reloading.
                       </div>
                     </div>
@@ -1338,19 +1515,21 @@ export function SettingsModal({
                         setCssSaved(true);
                         window.setTimeout(() => setCssSaved(false), 1800);
                       }}
-                      className="rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-400 transition-colors cursor-pointer"
+                      className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer active:scale-[0.97]"
                     >
                       {cssSaved ? "Applied!" : "Apply CSS"}
                     </button>
                   </div>
                   <textarea
+                    id="k2-custom-css"
+                    aria-describedby="k2-custom-css-desc"
                     rows={4}
                     value={cssDraft}
                     onChange={(e) => setCssDraft(e.target.value)}
                     onBlur={commitCssIfDirty}
                     placeholder="/* Example: ytmusic-player-bar { border-top-color: rgba(255,255,255,0.2); } */"
                     spellCheck={false}
-                    className="w-full rounded-lg border border-white/10 bg-black/45 p-3 font-mono text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-rose-400 focus:outline-none"
+                    className="w-full rounded-lg border border-white/14 bg-black/45 p-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-400 focus:border-white/50 focus:outline-none"
                   />
                 </div>
               </div>
@@ -1359,11 +1538,11 @@ export function SettingsModal({
             {/* TAB 3: LYRICS & STYLE */}
             {activeTab === "lyrics" && (
               <div className="space-y-4">
-                <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4">
+                <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4">
                   <div className="text-sm font-medium text-white">
                     Lyrics Visual Style
                   </div>
-                  <div className="text-xs text-zinc-400 mt-0.5 mb-3">
+                  <div className="text-xs text-zinc-300 mt-0.5 mb-3">
                     Choose how active lyric lines animate as music plays.
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -1375,35 +1554,45 @@ export function SettingsModal({
                         ["spotlight_focus", "Spotlight Focus"],
                         ["minimal", "Minimal Clean"],
                       ] as Array<[LyricsStyleMode, string]>
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() =>
-                          onConfigChange({
-                            ...config,
-                            lyrics: { ...config.lyrics, style: id },
-                          })
-                        }
-                        className={`rounded-lg py-2 px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                          config.lyrics.style === id
-                            ? "bg-rose-500 text-white"
-                            : "bg-white/8 text-zinc-300 hover:bg-white/15"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    ).map(([id, label]) => {
+                      const active = config.lyrics.style === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onConfigChange({
+                              ...config,
+                              lyrics: { ...config.lyrics, style: id },
+                            })
+                          }
+                          className={`rounded-lg py-2 px-3 text-xs font-semibold transition-colors cursor-pointer active:scale-[0.97] ${
+                            active
+                              ? "bg-white text-zinc-950 shadow-sm"
+                              : "bg-white/10 text-zinc-200 hover:bg-white/18"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4">
+                <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4">
                   <div className="flex items-center justify-between mb-2">
                     <div>
-                      <div className="text-sm font-medium text-white">
+                      <label
+                        htmlFor="k2-lyrics-font-size"
+                        className="text-sm font-medium text-white"
+                      >
                         Lyrics Font Size
-                      </div>
-                      <div className="text-xs text-zinc-400">
+                      </label>
+                      <div
+                        id="k2-lyrics-font-size-desc"
+                        className="text-xs text-zinc-300"
+                      >
                         Adjusts main lyric typography in Full-Screen and Split
                         view.
                       </div>
@@ -1413,6 +1602,8 @@ export function SettingsModal({
                     </span>
                   </div>
                   <input
+                    id="k2-lyrics-font-size"
+                    aria-describedby="k2-lyrics-font-size-desc"
                     type="range"
                     min={20}
                     max={44}
@@ -1426,7 +1617,8 @@ export function SettingsModal({
                         },
                       })
                     }
-                    className="w-full accent-rose-500 cursor-pointer"
+                    style={{ accentColor }}
+                    className="w-full cursor-pointer"
                   />
                 </div>
 
@@ -1454,16 +1646,20 @@ export function SettingsModal({
                   }
                 />
 
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.04] px-4 py-3.5">
+                <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3.5">
                   <div>
-                    <div className="text-sm font-medium text-white">
+                    <label
+                      htmlFor="k2-translation-lang"
+                      className="text-sm font-medium text-white"
+                    >
                       Target Translation Language
-                    </div>
-                    <div className="text-xs text-zinc-400 mt-0.5">
+                    </label>
+                    <div className="text-xs text-zinc-300 mt-0.5">
                       Translations are cached locally in %APPDATA% per track.
                     </div>
                   </div>
                   <select
+                    id="k2-translation-lang"
                     value={config.lyrics.target_language}
                     onChange={(e) =>
                       onConfigChange({
@@ -1474,7 +1670,7 @@ export function SettingsModal({
                         },
                       })
                     }
-                    className="rounded-lg border border-white/15 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-rose-400 focus:outline-none cursor-pointer"
+                    className="rounded-lg border border-white/18 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-white/50 focus:outline-none cursor-pointer"
                   >
                     {LANGUAGES.map((lang) => (
                       <option key={lang.code} value={lang.code}>
@@ -1490,13 +1686,16 @@ export function SettingsModal({
             {activeTab === "shortcuts" && (
               <div className="space-y-4">
                 {/* Audio Output & Connect Device */}
-                <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
+                <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-semibold text-white">
-                        Audio Output & Connected Devices
-                      </div>
-                      <div className="text-xs text-zinc-400 mt-0.5">
+                      <label
+                        htmlFor="k2-audio-output"
+                        className="text-sm font-semibold text-white"
+                      >
+                        Audio Output &amp; Connected Devices
+                      </label>
+                      <div className="text-xs text-zinc-300 mt-0.5">
                         Switch Speakers / Bluetooth / Headphones or link a Smart
                         TV code.
                       </div>
@@ -1504,14 +1703,15 @@ export function SettingsModal({
                     <button
                       type="button"
                       onClick={onOpenDevices}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-white/12 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-white/14 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/24 transition-colors cursor-pointer active:scale-[0.97]"
                     >
-                      <Cast className="h-3.5 w-3.5" />
-                      <span>Connect Device / TV</span>
+                      <Cast aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>Connect Device / TV…</span>
                     </button>
                   </div>
 
                   <select
+                    id="k2-audio-output"
                     value={config.general.audio_output_device_id || "default"}
                     onChange={(e) => {
                       const nextId = e.target.value;
@@ -1524,7 +1724,7 @@ export function SettingsModal({
                         },
                       });
                     }}
-                    className="w-full rounded-lg border border-white/15 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-rose-400 focus:outline-none cursor-pointer"
+                    className="w-full rounded-lg border border-white/18 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-white/50 focus:outline-none cursor-pointer"
                   >
                     {audioDevices.map((d) => (
                       <option key={d.deviceId} value={d.deviceId}>
@@ -1534,12 +1734,12 @@ export function SettingsModal({
                   </select>
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div>
                     <div className="text-sm font-semibold text-white">
                       In-App Keyboard Shortcuts
                     </div>
-                    <p className="text-xs text-zinc-400 mt-0.5">
+                    <p className="text-xs text-zinc-300 mt-0.5">
                       Works anywhere inside K2YouTube Music (including Lyrics,
                       Titlebar &amp; Khmer/English keyboards). Automatically
                       ignored while typing in Search.
@@ -1555,145 +1755,84 @@ export function SettingsModal({
                         shortcuts: { ...DEFAULT_CONFIG.shortcuts },
                       });
                     }}
-                    className="flex items-center gap-1.5 rounded-lg bg-white/8 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/15 cursor-pointer shrink-0"
+                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-white/18 cursor-pointer shrink-0 active:scale-[0.97]"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
+                    <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
                     Reset Defaults
                   </button>
                 </div>
 
                 {shortcutWarning ? (
-                  <div className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-200">
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-400/40 bg-amber-500/18 px-3.5 py-2.5 text-xs text-amber-100"
+                  >
                     {shortcutWarning}
                   </div>
                 ) : null}
 
                 <div className="space-y-2">
-                  {IN_APP_SHORTCUT_ROWS.map(([field, label, desc]) => {
-                    const isRec = recordingKey === field;
-                    const value = config.shortcuts[field];
-                    return (
-                      <div
-                        key={field}
-                        className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.04] px-4 py-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-white">
-                            {label}
-                          </div>
-                          <div className="text-xs text-zinc-400 mt-0.5">
-                            {desc}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShortcutWarning(null);
-                              setRecordingKey(isRec ? null : field);
-                            }}
-                            className={`min-w-[148px] rounded-lg border px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer ${
-                              isRec
-                                ? "border-rose-400 bg-rose-500/20 text-rose-200 animate-pulse"
-                                : "border-white/15 bg-black/40 text-zinc-100 hover:border-white/30"
-                            }`}
-                          >
-                            {isRec
-                              ? "Press keys... (Esc)"
-                              : formatAcceleratorLabel(value)}
-                          </button>
-                          {value ? (
-                            <button
-                              type="button"
-                              title="Clear shortcut"
-                              aria-label={`Clear ${label} shortcut`}
-                              onClick={() =>
-                                onConfigChange({
-                                  ...config,
-                                  shortcuts: {
-                                    ...config.shortcuts,
-                                    [field]: "",
-                                  },
-                                })
-                              }
-                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-400 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {IN_APP_SHORTCUT_ROWS.map(([field, label, desc]) => (
+                    <ShortcutRow
+                      key={field}
+                      field={field}
+                      label={label}
+                      description={desc}
+                      value={config.shortcuts[field]}
+                      isRecording={recordingKey === field}
+                      accentColor={accentColor}
+                      onToggleRecord={(f, currentlyRecording) => {
+                        setShortcutWarning(null);
+                        setRecordingKey(currentlyRecording ? null : f);
+                      }}
+                      onClear={(f) =>
+                        onConfigChange({
+                          ...config,
+                          shortcuts: {
+                            ...config.shortcuts,
+                            [f]: "",
+                          },
+                        })
+                      }
+                    />
+                  ))}
                 </div>
 
                 <div className="pt-2">
                   <div className="text-sm font-semibold text-white">
                     Global Hotkeys (Background / System-Wide)
                   </div>
-                  <p className="text-xs text-zinc-400 mt-0.5">
+                  <p className="text-xs text-zinc-300 mt-0.5">
                     Works even when minimized to System Tray or using other
                     Windows apps (requires Ctrl / Alt / Shift or Media / F-key).
                   </p>
                 </div>
 
                 <div className="space-y-2">
-                  {GLOBAL_SHORTCUT_ROWS.map(([field, label, desc]) => {
-                    const isRec = recordingKey === field;
-                    const value = config.shortcuts[field];
-                    return (
-                      <div
-                        key={field}
-                        className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.04] px-4 py-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-white">
-                            {label}
-                          </div>
-                          <div className="text-xs text-zinc-400 mt-0.5">
-                            {desc}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShortcutWarning(null);
-                              setRecordingKey(isRec ? null : field);
-                            }}
-                            className={`min-w-[148px] rounded-lg border px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer ${
-                              isRec
-                                ? "border-rose-400 bg-rose-500/20 text-rose-200 animate-pulse"
-                                : "border-white/15 bg-black/40 text-zinc-100 hover:border-white/30"
-                            }`}
-                          >
-                            {isRec
-                              ? "Press keys... (Esc)"
-                              : formatAcceleratorLabel(value)}
-                          </button>
-                          {value ? (
-                            <button
-                              type="button"
-                              title="Clear shortcut"
-                              aria-label={`Clear ${label} shortcut`}
-                              onClick={() =>
-                                onConfigChange({
-                                  ...config,
-                                  shortcuts: {
-                                    ...config.shortcuts,
-                                    [field]: "",
-                                  },
-                                })
-                              }
-                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-400 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {GLOBAL_SHORTCUT_ROWS.map(([field, label, desc]) => (
+                    <ShortcutRow
+                      key={field}
+                      field={field}
+                      label={label}
+                      description={desc}
+                      value={config.shortcuts[field]}
+                      isRecording={recordingKey === field}
+                      accentColor={accentColor}
+                      onToggleRecord={(f, currentlyRecording) => {
+                        setShortcutWarning(null);
+                        setRecordingKey(currentlyRecording ? null : f);
+                      }}
+                      onClear={(f) =>
+                        onConfigChange({
+                          ...config,
+                          shortcuts: {
+                            ...config.shortcuts,
+                            [f]: "",
+                          },
+                        })
+                      }
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -1705,25 +1844,28 @@ export function SettingsModal({
                   <div>
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
-                      <span className="ml-1.5 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-white/80">
-                        v0.2.3
+                      <span className="ml-1.5 rounded-full bg-white/14 px-2 py-0.5 text-[11px] font-medium text-white/90">
+                        v0.2.4
                       </span>
                     </div>
-                    <p className="text-xs text-white/65 mt-1">
-                      Developed by <strong className="text-white">Kun</strong> •
-                      Ultra-lightweight native YouTube Music client for Windows
-                      (Tauri v2 + Rust + WebView2).
+                    <p className="text-xs text-zinc-300 mt-1">
+                      Developed by <strong className="text-white">Kun</strong>{" "}
+                      &bull; Ultra-lightweight native YouTube Music client for
+                      Windows (Tauri v2 + Rust + WebView2).
                     </p>
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4 flex items-start gap-3">
-                  <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/12 p-4 flex items-start gap-3">
+                  <ShieldCheck
+                    aria-hidden="true"
+                    className="h-5 w-5 text-emerald-300 shrink-0 mt-0.5"
+                  />
                   <div>
-                    <div className="text-sm font-semibold text-emerald-200">
-                      Session & Cookie Persistence Active
+                    <div className="text-sm font-semibold text-emerald-100">
+                      Session &amp; Cookie Persistence Active
                     </div>
-                    <p className="text-xs text-emerald-100/75 mt-1 leading-relaxed">
+                    <p className="text-xs text-emerald-100/90 mt-1 leading-relaxed">
                       Your Google / YouTube Music sign-in cookies and
                       preferences persist locally inside WebView2&apos;s
                       isolated Windows profile directory.
@@ -1732,50 +1874,77 @@ export function SettingsModal({
                 </div>
 
                 {accountInfo ? (
-                  <div className="rounded-xl border border-white/8 bg-white/[0.04] p-4 space-y-2.5 text-xs">
+                  <div className="rounded-xl border border-white/10 bg-white/[0.045] p-4 space-y-2.5 text-xs">
                     <div>
-                      <span className="text-zinc-400 block">
+                      <span className="text-zinc-300 block">
                         Configuration Directory (%APPDATA%):
                       </span>
-                      <code className="text-zinc-200 break-all">
+                      <code className="text-zinc-100 break-all">
                         {accountInfo.config_dir}
                       </code>
                     </div>
                     <div>
-                      <span className="text-zinc-400 block">
+                      <span className="text-zinc-300 block">
                         WebView2 Session Profile (%LOCALAPPDATA%):
                       </span>
-                      <code className="text-zinc-200 break-all">
+                      <code className="text-zinc-100 break-all">
                         {accountInfo.data_dir}
                       </code>
                     </div>
                   </div>
                 ) : null}
 
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-rose-500/25 bg-rose-500/10 p-4">
+                <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-xl border border-rose-500/30 bg-rose-500/12 p-4">
                   <div>
-                    <div className="text-sm font-medium text-rose-200">
-                      Clear Cache & Cookies
+                    <div className="text-sm font-medium text-rose-100">
+                      Clear Cache &amp; Cookies
                     </div>
-                    <div className="text-xs text-rose-200/70 mt-0.5">
+                    <div className="text-xs text-rose-100/85 mt-0.5">
                       Signs you out of YouTube Music and clears WebView2 cached
                       browsing data.
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={clearingCache}
-                    onClick={() => {
-                      setClearingCache(true);
-                      void invoke("clear_browsing_cache")
-                        .then(() => onClose())
-                        .finally(() => setClearingCache(false));
-                    }}
-                    className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>{clearingCache ? "Clearing..." : "Clear Cache"}</span>
-                  </button>
+                  {confirmClearCache ? (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={clearingCache}
+                        onClick={() => setConfirmClearCache(false)}
+                        className="rounded-lg bg-white/12 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-white/22 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearingCache}
+                        onClick={() => {
+                          setClearingCache(true);
+                          void invoke("clear_browsing_cache")
+                            .then(() => {
+                              setConfirmClearCache(false);
+                              onClose();
+                            })
+                            .finally(() => setClearingCache(false));
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer active:scale-[0.97]"
+                      >
+                        <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                        <span>
+                          {clearingCache ? "Clearing…" : "Confirm Sign Out & Clear"}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={clearingCache}
+                      onClick={() => setConfirmClearCache(true)}
+                      className="flex items-center gap-1.5 rounded-lg bg-rose-600/85 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-600 disabled:opacity-50 transition-colors cursor-pointer shrink-0 active:scale-[0.97]"
+                    >
+                      <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>Clear Cache…</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}

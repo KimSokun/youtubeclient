@@ -45,6 +45,7 @@ import {
   type YtmQueueItem,
 } from "../ytm-bridge";
 import { MusicVisualizer } from "./MusicVisualizer";
+import { useDialogA11y } from "../hooks/useDialogA11y";
 
 interface LyricsOverlayProps {
   mode: "lyrics_full" | "lyrics_split";
@@ -402,11 +403,11 @@ function ArtworkShowcase({
           <h2 className="truncate text-[20px] font-bold tracking-tight text-white">
             {playback.title || "No Track Playing"}
           </h2>
-          <p className="mt-1 truncate text-sm font-medium text-white/68">
+          <p className="mt-1 truncate text-sm font-medium text-white/78">
             {playback.artist || "Play a song in YouTube Music"}
           </p>
           {playback.album ? (
-            <p className="mt-0.5 truncate text-xs text-white/45">
+            <p className="mt-0.5 truncate text-xs text-white/65">
               {playback.album}
             </p>
           ) : null}
@@ -443,6 +444,7 @@ export function LyricsOverlay({
   const fetchSeqRef = useRef(0);
   const translateSeqRef = useRef(0);
   const durationRef = useRef(playback.duration_ms);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const userScrollingUntilRef = useRef(0);
@@ -450,14 +452,21 @@ export function LyricsOverlay({
 
   durationRef.current = playback.duration_ms;
 
+  const isFull = mode === "lyrics_full";
+  useDialogA11y(overlayRef, undefined, false, isFull);
+
   const trackId = `${playback.title.trim()}::${playback.artist.trim()}::${playback.album.trim()}`;
 
-  // Escape key closes full-screen lyrics smoothly
+  // Escape key closes search drawer first, or exits lyrics view
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !searchOpen) {
-        onModeChange("none");
+      if (e.key !== "Escape") return;
+      if (searchOpen) {
+        e.preventDefault();
+        setSearchOpen(false);
+        return;
       }
+      onModeChange("none");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -766,7 +775,6 @@ export function LyricsOverlay({
       ? Math.max(0, Math.min(1, liveMs / playback.duration_ms))
       : 0;
 
-  const isFull = mode === "lyrics_full";
   const isCinema = isFull && config.appearance.artwork_style === "cinema_focus";
   const visStyle = config.appearance.visualizer_style;
   const fontSizePx = config.lyrics.font_size;
@@ -781,10 +789,15 @@ export function LyricsOverlay({
 
   return (
     <div
+      ref={overlayRef}
+      tabIndex={isFull ? -1 : undefined}
+      role={isFull ? "dialog" : "region"}
+      aria-modal={isFull ? true : undefined}
+      aria-label="Synced Lyrics and Now Playing"
       className={
         isFull
           ? "pointer-events-auto fixed inset-0 z-40 flex flex-col overflow-hidden text-white select-none"
-          : "pointer-events-auto fixed top-0 right-0 bottom-0 z-40 w-[440px] max-w-[92vw] flex flex-col overflow-hidden text-white border-l border-white/12 shadow-2xl select-none"
+          : "k2-glass-surface pointer-events-auto fixed top-0 right-0 bottom-0 z-40 w-[440px] max-w-[92vw] flex flex-col overflow-hidden text-white border-l border-white/12 shadow-2xl select-none"
       }
       style={{
         background: `linear-gradient(145deg, ${palette.bg_primary}, rgba(10, 11, 16, 0.96))`,
@@ -819,7 +832,7 @@ export function LyricsOverlay({
             }}
             className="h-full w-full object-cover transition-all duration-300"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/22 via-black/26 to-black/62" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/32 via-black/34 to-black/72" />
         </div>
       ) : playback.cover_url ? (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -828,7 +841,7 @@ export function LyricsOverlay({
             alt=""
             className="pulse-ambient-bg h-full w-full object-cover opacity-75 blur-[88px] saturate-[1.65]"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/18 via-black/24 to-black/58" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/26 via-black/30 to-black/68" />
         </div>
       ) : (
         <div
@@ -882,45 +895,54 @@ export function LyricsOverlay({
         </div>
       ) : null}
 
-      {/* Whisper-Quiet Floating Top Controls (blends invisibly into ambient stage like ytm-rs) */}
-      <div
+      {/* Whisper-Quiet Floating Top Controls (blends cleanly into ambient stage like ytm-rs) */}
+      <header
         className={
           isFull
-            ? "relative z-20 shrink-0 px-6 pt-3 pb-1"
-            : "relative z-20 shrink-0 border-b border-white/10 bg-black/25 px-4 py-2.5 backdrop-blur-md"
+            ? "relative z-20 shrink-0 px-4 sm:px-6 pt-3 pb-1"
+            : "k2-glass-surface relative z-20 shrink-0 border-b border-white/10 bg-black/28 px-4 py-2.5 backdrop-blur-md"
         }
       >
         <div className="flex items-center justify-between gap-2">
-          {/* Left subtle tab badge */}
+          {/* Left segmented view switcher */}
           <div className="flex items-center gap-2 min-w-0">
             {!isFull ? (
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-white/90">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-white/95">
                 <Music2
+                  aria-hidden="true"
                   className="h-3.5 w-3.5 shrink-0"
                   style={{ color: palette.accent_color }}
                 />
                 <span>{rightTab === "queue" ? "Up Next" : "Lyrics"}</span>
               </div>
             ) : (
-              <div className="flex items-center gap-1 rounded-full bg-white/[0.06] p-0.5 backdrop-blur-md opacity-70 hover:opacity-100 transition-opacity">
+              <div
+                role="tablist"
+                aria-label="Lyrics and Queue views"
+                className="k2-glass-surface flex items-center gap-1 rounded-full bg-white/[0.08] p-0.5 backdrop-blur-md opacity-88 hover:opacity-100 transition-opacity"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={rightTab === "lyrics"}
                   onClick={() => setRightTab("lyrics")}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`rounded-full px-3 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
                     rightTab === "lyrics"
-                      ? "bg-white/18 text-white"
-                      : "text-white/65 hover:text-white"
+                      ? "bg-white/20 text-white"
+                      : "text-white/75 hover:text-white"
                   }`}
                 >
                   Lyrics
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={rightTab === "queue"}
                   onClick={() => setRightTab("queue")}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`rounded-full px-3 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
                     rightTab === "queue"
-                      ? "bg-white/18 text-white"
-                      : "text-white/65 hover:text-white"
+                      ? "bg-white/20 text-white"
+                      : "text-white/75 hover:text-white"
                   }`}
                 >
                   Up Next
@@ -928,8 +950,12 @@ export function LyricsOverlay({
               </div>
             )}
             {translating ? (
-              <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-white/80">
-                Translating ({config.lyrics.target_language.toUpperCase()})...
+              <span
+                role="status"
+                aria-live="polite"
+                className="rounded-full bg-white/12 px-2.5 py-0.5 text-xs text-white/90"
+              >
+                Translating ({config.lyrics.target_language.toUpperCase()})…
               </span>
             ) : null}
           </div>
@@ -938,28 +964,31 @@ export function LyricsOverlay({
           <div
             className={`flex items-center gap-1.5 shrink-0 transition-opacity duration-200 ${
               isFull && !visualsOpen && !searchOpen
-                ? "opacity-65 hover:opacity-100"
+                ? "opacity-85 hover:opacity-100 focus-within:opacity-100"
                 : "opacity-100"
             }`}
           >
             {rightTab === "lyrics" && lyrics?.synced && !lyrics.instrumental ? (
               <div
                 title="Adjust Lyrics Sync Timing"
-                className="hidden sm:flex items-center rounded-full bg-white/[0.08] border border-white/10 overflow-hidden backdrop-blur-md"
+                role="group"
+                aria-label="Lyrics Sync Timing Offset"
+                className="k2-glass-surface hidden sm:flex items-center rounded-full bg-white/[0.1] border border-white/12 overflow-hidden backdrop-blur-md"
               >
                 <button
                   type="button"
                   onClick={() => setOffsetMs((v) => v - 500)}
-                  aria-label="Delay lyrics by 0.5s"
-                  className="flex h-7 w-7 items-center justify-center text-white/75 hover:bg-white/15 hover:text-white cursor-pointer"
+                  aria-label="Delay lyrics by 0.5 seconds"
+                  className="flex h-7 w-7 items-center justify-center text-white/85 hover:bg-white/15 hover:text-white active:scale-95 transition-all cursor-pointer"
                 >
-                  <Minus className="h-3 w-3" />
+                  <Minus aria-hidden="true" className="h-3 w-3" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setOffsetMs(0)}
                   title="Reset Sync Offset"
-                  className="px-1.5 text-[11px] tabular-nums text-white/85 hover:text-white cursor-pointer"
+                  aria-label={`Sync offset ${offsetMs === 0 ? "0.0s" : `${(offsetMs / 1000).toFixed(1)}s`}. Click to reset`}
+                  className="px-1.5 text-xs tabular-nums text-white/90 hover:text-white cursor-pointer"
                 >
                   {offsetMs === 0
                     ? "0.0s"
@@ -968,10 +997,10 @@ export function LyricsOverlay({
                 <button
                   type="button"
                   onClick={() => setOffsetMs((v) => v + 500)}
-                  aria-label="Advance lyrics by 0.5s"
-                  className="flex h-7 w-7 items-center justify-center text-white/75 hover:bg-white/15 hover:text-white cursor-pointer"
+                  aria-label="Advance lyrics by 0.5 seconds"
+                  className="flex h-7 w-7 items-center justify-center text-white/85 hover:bg-white/15 hover:text-white active:scale-95 transition-all cursor-pointer"
                 >
-                  <Plus className="h-3 w-3" />
+                  <Plus aria-hidden="true" className="h-3 w-3" />
                 </button>
               </div>
             ) : null}
@@ -982,28 +1011,32 @@ export function LyricsOverlay({
                 setVisualsOpen((v) => !v);
                 setSearchOpen(false);
               }}
+              aria-expanded={visualsOpen}
+              aria-label="Music Visual Styles"
               title="Music Visual Styles (Visualizer & Artwork)"
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors cursor-pointer ${
+              className={`k2-glass-surface flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
                 visualsOpen
-                  ? "bg-white/22 text-white border border-white/25"
-                  : "bg-white/[0.08] text-white/80 hover:bg-white/16 hover:text-white"
+                  ? "bg-white/24 text-white border border-white/30"
+                  : "bg-white/[0.1] text-white/90 hover:bg-white/18 hover:text-white"
               }`}
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
               <span className="hidden md:inline">Visuals</span>
             </button>
 
             <button
               type="button"
               onClick={toggleTranslation}
+              aria-pressed={config.lyrics.translation_enabled}
+              aria-label={`Toggle Real-Time Translation (${config.lyrics.target_language.toUpperCase()})`}
               title="Toggle Real-Time Translation"
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors cursor-pointer ${
+              className={`k2-glass-surface flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
                 config.lyrics.translation_enabled
-                  ? "bg-white/22 text-white border border-white/25"
-                  : "bg-white/[0.08] text-white/80 hover:bg-white/16 hover:text-white"
+                  ? "bg-white/24 text-white border border-white/30"
+                  : "bg-white/[0.1] text-white/90 hover:bg-white/18 hover:text-white"
               }`}
             >
-              <Languages className="h-3.5 w-3.5" />
+              <Languages aria-hidden="true" className="h-3.5 w-3.5" />
               <span>
                 {config.lyrics.translation_enabled
                   ? config.lyrics.target_language.toUpperCase()
@@ -1017,14 +1050,16 @@ export function LyricsOverlay({
                 setSearchOpen((v) => !v);
                 setVisualsOpen(false);
               }}
+              aria-expanded={searchOpen}
+              aria-label="Search or Fix Track Lyrics"
               title="Search or Fix Track Lyrics"
-              className={`flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md transition-colors cursor-pointer ${
+              className={`k2-glass-surface flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
                 searchOpen
-                  ? "bg-white/22 text-white border border-white/25"
-                  : "bg-white/[0.08] text-white/80 hover:bg-white/16 hover:text-white"
+                  ? "bg-white/24 text-white border border-white/30"
+                  : "bg-white/[0.1] text-white/90 hover:bg-white/18 hover:text-white"
               }`}
             >
-              <Search className="h-3.5 w-3.5" />
+              <Search aria-hidden="true" className="h-3.5 w-3.5" />
             </button>
 
             <button
@@ -1038,10 +1073,12 @@ export function LyricsOverlay({
                   true,
                 )
               }
+              aria-label="Refresh Lyrics"
               title="Refresh Lyrics"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/80 backdrop-blur-md hover:bg-white/16 hover:text-white transition-colors cursor-pointer"
+              className="k2-glass-surface flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.1] text-white/90 backdrop-blur-md hover:bg-white/18 hover:text-white active:scale-95 transition-all cursor-pointer"
             >
               <RefreshCw
+                aria-hidden="true"
                 className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
               />
             </button>
@@ -1051,32 +1088,38 @@ export function LyricsOverlay({
               onClick={() =>
                 onModeChange(isFull ? "lyrics_split" : "lyrics_full")
               }
+              aria-label={isFull ? "Switch to Split View" : "Expand Full Screen"}
               title={isFull ? "Switch to Split View" : "Expand Full Screen"}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/80 backdrop-blur-md hover:bg-white/16 hover:text-white transition-colors cursor-pointer"
+              className="k2-glass-surface flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.1] text-white/90 backdrop-blur-md hover:bg-white/18 hover:text-white active:scale-95 transition-all cursor-pointer"
             >
               {isFull ? (
-                <Minimize2 className="h-3.5 w-3.5" />
+                <Minimize2 aria-hidden="true" className="h-3.5 w-3.5" />
               ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
+                <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
               )}
             </button>
 
             <button
               type="button"
               onClick={() => onModeChange("none")}
+              aria-label="Close Lyrics"
               title="Close (Esc)"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/80 backdrop-blur-md hover:bg-white/18 hover:text-white transition-colors cursor-pointer"
+              className="k2-glass-surface flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.1] text-white/90 backdrop-blur-md hover:bg-white/20 hover:text-white active:scale-95 transition-all cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" />
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
         {/* Collapsible Live Music Visuals Bar */}
         {visualsOpen ? (
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-white/12 bg-black/50 px-4 py-2.5 backdrop-blur-2xl">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-white/55 mr-1">
+          <div className="k2-glass-surface mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-white/14 bg-black/58 px-4 py-2.5 backdrop-blur-2xl">
+            <div
+              role="group"
+              aria-label="Visualizer Style"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <span className="text-xs font-semibold uppercase tracking-wider text-white/70 mr-1">
                 Visualizer
               </span>
               {QUICK_VISUALIZERS.map((v) => {
@@ -1085,6 +1128,7 @@ export function LyricsOverlay({
                   <button
                     key={v.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() =>
                       onConfigChange({
                         ...config,
@@ -1094,10 +1138,10 @@ export function LyricsOverlay({
                         },
                       })
                     }
-                    className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
                       active
                         ? "bg-white text-zinc-950 font-semibold"
-                        : "bg-white/10 text-white/80 hover:bg-white/20"
+                        : "bg-white/12 text-white/85 hover:bg-white/22"
                     }`}
                   >
                     {v.label}
@@ -1107,8 +1151,12 @@ export function LyricsOverlay({
             </div>
 
             {isFull ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-white/55 mr-1">
+              <div
+                role="group"
+                aria-label="Artwork Showcase Style"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span className="text-xs font-semibold uppercase tracking-wider text-white/70 mr-1">
                   Artwork
                 </span>
                 {QUICK_ARTWORKS.map((a) => {
@@ -1117,6 +1165,7 @@ export function LyricsOverlay({
                     <button
                       key={a.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() =>
                         onConfigChange({
                           ...config,
@@ -1126,10 +1175,10 @@ export function LyricsOverlay({
                           },
                         })
                       }
-                      className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      className={`rounded-full px-2.5 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
                         active
                           ? "bg-white text-zinc-950 font-semibold"
-                          : "bg-white/10 text-white/80 hover:bg-white/20"
+                          : "bg-white/12 text-white/85 hover:bg-white/22"
                       }`}
                     >
                       {a.label}
@@ -1156,31 +1205,39 @@ export function LyricsOverlay({
               );
               setSearchOpen(false);
             }}
-            className="mt-2.5 flex flex-wrap items-center gap-2 rounded-2xl border border-white/12 bg-black/50 p-2.5 backdrop-blur-2xl"
+            className="k2-glass-surface mt-2.5 flex flex-wrap items-center gap-2 rounded-2xl border border-white/14 bg-black/58 p-2.5 backdrop-blur-2xl"
           >
+            <label htmlFor="k2-lyrics-search-title" className="sr-only">
+              Song title
+            </label>
             <input
+              id="k2-lyrics-search-title"
               type="text"
               value={customTitle}
               onChange={(e) => setCustomTitle(e.target.value)}
               placeholder="Song title..."
-              className="flex-1 min-w-[140px] rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none"
+              className="flex-1 min-w-[140px] rounded-xl border border-white/18 bg-white/[0.08] px-3 py-1.5 text-xs text-white placeholder:text-white/60 focus:border-white/45"
             />
+            <label htmlFor="k2-lyrics-search-artist" className="sr-only">
+              Artist name
+            </label>
             <input
+              id="k2-lyrics-search-artist"
               type="text"
               value={customArtist}
               onChange={(e) => setCustomArtist(e.target.value)}
               placeholder="Artist name..."
-              className="flex-1 min-w-[120px] rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none"
+              className="flex-1 min-w-[120px] rounded-xl border border-white/18 bg-white/[0.08] px-3 py-1.5 text-xs text-white placeholder:text-white/60 focus:border-white/45"
             />
             <button
               type="submit"
-              className="rounded-xl bg-white px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white/90 transition-colors cursor-pointer"
+              className="rounded-xl bg-white px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white/90 active:scale-95 transition-all cursor-pointer"
             >
               Search
             </button>
           </form>
         ) : null}
-      </div>
+      </header>
 
       {/* Main Content Stage: Strictly bounded `min-h-0 overflow-hidden` */}
       <div
@@ -1265,24 +1322,24 @@ export function LyricsOverlay({
             }
           >
             <div className="mb-3 px-2 flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-white/60">
+              <span className="text-xs font-semibold uppercase tracking-wider text-white/75">
                 Up Next ({queueItems.length})
               </span>
               <button
                 type="button"
                 onClick={() => setQueueItems(readYtmQueueItems())}
-                className="text-xs text-white/55 hover:text-white cursor-pointer"
+                className="text-xs font-medium text-white/75 hover:text-white cursor-pointer"
               >
                 Refresh
               </button>
             </div>
             {queueItems.length === 0 ? (
-              <div className="flex h-48 flex-col items-center justify-center text-center text-white/55">
-                <ListMusic className="h-9 w-9 mb-2 opacity-40" />
-                <p className="text-sm font-medium text-white/80">
+              <div className="flex h-48 flex-col items-center justify-center text-center text-white/70">
+                <ListMusic aria-hidden="true" className="h-9 w-9 mb-2 opacity-50" />
+                <p className="text-sm font-medium text-white/90">
                   No queue items loaded yet
                 </p>
-                <p className="mt-1 text-xs text-white/50 max-w-xs">
+                <p className="mt-1 text-xs text-white/65 max-w-xs">
                   Start playing a playlist, album, or radio in YouTube Music to
                   browse upcoming songs here.
                 </p>
@@ -1293,6 +1350,7 @@ export function LyricsOverlay({
                   <button
                     key={`${item.index}-${item.title}`}
                     type="button"
+                    aria-current={item.selected ? "true" : undefined}
                     onClick={() => {
                       playYtmQueueItem(item.index);
                       window.setTimeout(
@@ -1300,10 +1358,10 @@ export function LyricsOverlay({
                         350,
                       );
                     }}
-                    className={`flex items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                    className={`flex items-center gap-3 rounded-xl px-3 py-2 text-left active:scale-[0.99] transition-all cursor-pointer ${
                       item.selected
-                        ? "bg-white/14 ring-1 ring-white/20"
-                        : "hover:bg-white/[0.08]"
+                        ? "bg-white/16 ring-1 ring-white/25"
+                        : "hover:bg-white/[0.09]"
                     }`}
                   >
                     <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-white/10">
@@ -1315,24 +1373,24 @@ export function LyricsOverlay({
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center">
-                          <Music2 className="h-4 w-4 text-white/40" />
+                          <Music2 aria-hidden="true" className="h-4 w-4 text-white/50" />
                         </div>
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div
                         className={`truncate text-sm font-medium ${
-                          item.selected ? "text-white" : "text-white/90"
+                          item.selected ? "text-white" : "text-white/92"
                         }`}
                       >
                         {item.title}
                       </div>
-                      <div className="truncate text-xs text-white/55">
+                      <div className="truncate text-xs text-white/70">
                         {item.artist}
                       </div>
                     </div>
                     {item.duration ? (
-                      <span className="shrink-0 text-xs tabular-nums text-white/45">
+                      <span className="shrink-0 text-xs tabular-nums text-white/68">
                         {item.duration}
                       </span>
                     ) : null}
@@ -1356,35 +1414,42 @@ export function LyricsOverlay({
             }
           >
             {!playback.title ? (
-              <div className="flex h-full flex-col items-center justify-center text-center">
-                <Music2 className="h-12 w-12 text-white/25 mb-3" />
-                <p className="text-lg font-semibold text-white/85">
-                  Start playing music
+              <div className="flex h-full flex-col items-center justify-center text-center px-4">
+                <Music2 aria-hidden="true" className="h-12 w-12 text-white/35 mb-3" />
+                <p className="text-lg font-semibold text-white/92">
+                  Start Playing Music
                 </p>
-                <p className="mt-1.5 max-w-sm text-sm text-white/55">
+                <p className="mt-1.5 max-w-sm text-sm text-white/70">
                   Synced lyrics and real-time translations will appear here
                   automatically.
                 </p>
-                <p className="mt-4 text-[11px] tracking-wide text-white/38">
+                <p className="mt-4 text-xs tracking-wide text-white/65">
                   K2YouTube Music • Developed by Kun
                 </p>
               </div>
             ) : loading ? (
-              <div className="flex h-full flex-col items-center justify-center text-center">
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex h-full flex-col items-center justify-center text-center"
+              >
                 <div
                   className="h-8 w-8 animate-spin rounded-full border-2 border-white/20"
                   style={{ borderTopColor: palette.accent_color }}
                 />
-                <p className="mt-3 text-sm text-white/75">
+                <p className="mt-3 text-sm text-white/85">
                   Fetching synced lyrics for “{playback.title}”...
                 </p>
               </div>
             ) : errorMsg ? (
-              <div className="flex h-full flex-col items-center justify-center text-center px-4">
-                <p className="text-base font-medium text-white/90">
-                  Unable to load lyrics
+              <div
+                role="alert"
+                className="flex h-full flex-col items-center justify-center text-center px-4"
+              >
+                <p className="text-base font-medium text-white/95">
+                  Unable to Load Lyrics
                 </p>
-                <p className="mt-1 text-xs text-white/55 max-w-md">{errorMsg}</p>
+                <p className="mt-1 text-xs text-white/72 max-w-md">{errorMsg}</p>
                 <button
                   type="button"
                   onClick={() =>
@@ -1396,45 +1461,46 @@ export function LyricsOverlay({
                       true,
                     )
                   }
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/14 px-4 py-2 text-xs font-semibold text-white hover:bg-white/22 cursor-pointer"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/16 px-4 py-2 text-xs font-semibold text-white hover:bg-white/24 active:scale-95 transition-all cursor-pointer"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
+                  <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
                   <span>Retry</span>
                 </button>
               </div>
             ) : lyrics?.instrumental ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
-                <span className="pulse-note-breathe text-5xl text-white/80">
+                <span className="pulse-note-breathe text-5xl text-white/85">
                   ♪
                 </span>
-                <p className="mt-3 text-lg font-semibold text-white/85">
+                <p className="mt-3 text-lg font-semibold text-white/92">
                   Instrumental Track
                 </p>
               </div>
             ) : !lyrics || lyrics.lines.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center px-4">
-                <Music2 className="h-10 w-10 text-white/25 mb-3" />
-                <p className="text-lg font-semibold text-white/90">
-                  No lyrics found for this track
+                <Music2 aria-hidden="true" className="h-10 w-10 text-white/35 mb-3" />
+                <p className="text-lg font-semibold text-white/92">
+                  No Lyrics Found for This Track
                 </p>
-                <p className="mt-1 text-xs text-white/60 max-w-sm">
+                <p className="mt-1 text-xs text-white/72 max-w-sm">
                   Searched: “{playback.title}”
                   {playback.artist ? ` — ${playback.artist}` : ""}
                 </p>
                 <button
                   type="button"
                   onClick={() => setSearchOpen(true)}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/14 px-4 py-2 text-xs font-semibold text-white hover:bg-white/22 cursor-pointer"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/16 px-4 py-2 text-xs font-semibold text-white hover:bg-white/24 active:scale-95 transition-all cursor-pointer"
                 >
-                  <Search className="h-3.5 w-3.5" />
-                  <span>Edit Title & Search Manually</span>
+                  <Search aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>Edit Title &amp; Search Manually</span>
                 </button>
               </div>
             ) : (
               <div className="flex flex-col gap-5 pb-40">
                 {showInstrumentalPulse ? (
                   <div
-                    className={`pulse-note-breathe text-2xl text-white/80 ${
+                    aria-hidden="true"
+                    className={`pulse-note-breathe text-2xl text-white/85 ${
                       isCinema ? "text-center" : "pl-3.5"
                     }`}
                   >
@@ -1451,7 +1517,7 @@ export function LyricsOverlay({
                   const blurPx =
                     !lyrics.synced || !config.lyrics.blur_inactive_lines || isActive
                       ? 0
-                      : Math.min(3.0, 0.9 + distance * 0.52);
+                      : Math.min(2.6, 0.75 + distance * 0.48);
                   const translatedText = translations?.[idx] ?? line.translation;
                   const nextLineTimeMs = lyrics.lines[idx + 1]?.time_ms ?? null;
                   const isSpotlight =
@@ -1474,6 +1540,7 @@ export function LyricsOverlay({
                         lineRefs.current[idx] = el;
                       }}
                       type="button"
+                      aria-current={isActive ? "true" : undefined}
                       onClick={() => {
                         if (lyrics.synced) {
                           const seekTarget = Math.max(
@@ -1484,18 +1551,18 @@ export function LyricsOverlay({
                         }
                       }}
                       style={lineStyle}
-                      className={`pulse-lyric-line group block w-full rounded-xl px-3.5 py-1.5 transition-all duration-300 hover:bg-white/[0.06] ${
+                      className={`pulse-lyric-line group block w-full rounded-xl px-3.5 py-1.5 transition-all duration-300 hover:bg-white/[0.07] ${
                         isCinema ? "text-center" : "text-left"
                       } ${
                         isSpotlight && !isCinema
-                          ? "border-l-4 bg-white/[0.06]"
+                          ? "border-l-4 bg-white/[0.07]"
                           : ""
                       } ${lyrics.synced ? "cursor-pointer" : "cursor-default"} ${
                         isActive
                           ? "opacity-100"
                           : isPast
-                            ? "opacity-40 hover:opacity-85"
-                            : "opacity-50 hover:opacity-90"
+                            ? "opacity-56 hover:opacity-90"
+                            : "opacity-66 hover:opacity-92"
                       }`}
                     >
                       <div
@@ -1516,7 +1583,7 @@ export function LyricsOverlay({
                             accentColor={palette.accent_color}
                           />
                         ) : (
-                          <span className="text-white/90">{line.text}</span>
+                          <span className="text-white/95">{line.text}</span>
                         )}
                       </div>
 
@@ -1527,7 +1594,7 @@ export function LyricsOverlay({
                             lineHeight: 1.46,
                           }}
                           className={`mt-1.5 font-normal break-words transition-opacity ${
-                            isActive ? "text-white/75" : "text-white/45"
+                            isActive ? "text-white/90" : "text-white/78"
                           }`}
                         >
                           {translatedText}
@@ -1546,12 +1613,19 @@ export function LyricsOverlay({
       <div
         className={
           isFull
-            ? "relative z-20 shrink-0 bg-gradient-to-t from-black/62 via-black/30 to-transparent"
-            : "relative z-20 shrink-0 border-t border-white/10 bg-black/42 backdrop-blur-xl"
+            ? "relative z-20 shrink-0 bg-gradient-to-t from-black/68 via-black/34 to-transparent"
+            : "k2-glass-surface relative z-20 shrink-0 border-t border-white/10 bg-black/48 backdrop-blur-xl"
         }
       >
-        {/* Full-width edge-to-edge thin interactive seek bar */}
+        {/* Accessible 24px hit-height seek slider (pointer + keyboard Left/Right/Home/End) */}
         <div
+          role="slider"
+          tabIndex={playback.duration_ms > 0 ? 0 : -1}
+          aria-label="Seek track position"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, playback.duration_ms)}
+          aria-valuenow={Math.min(liveMs, Math.max(0, playback.duration_ms))}
+          aria-valuetext={`${formatTime(liveMs)} of ${formatTime(playback.duration_ms)}`}
           onClick={(e) => {
             if (playback.duration_ms <= 0) return;
             const rect = e.currentTarget.getBoundingClientRect();
@@ -1564,9 +1638,27 @@ export function LyricsOverlay({
               value: Math.round(ratio * playback.duration_ms),
             });
           }}
-          className="group relative h-2.5 w-full cursor-pointer flex items-center"
+          onKeyDown={(e) => {
+            if (playback.duration_ms <= 0) return;
+            let nextMs: number | null = null;
+            if (e.key === "ArrowRight") nextMs = liveMs + 5000;
+            else if (e.key === "ArrowLeft") nextMs = liveMs - 5000;
+            else if (e.key === "PageUp") nextMs = liveMs + 15000;
+            else if (e.key === "PageDown") nextMs = liveMs - 15000;
+            else if (e.key === "Home") nextMs = 0;
+            else if (e.key === "End") nextMs = playback.duration_ms;
+            if (nextMs !== null) {
+              e.preventDefault();
+              e.stopPropagation();
+              sendPlayback({
+                action: "seek_ms",
+                value: Math.max(0, Math.min(playback.duration_ms, nextMs)),
+              });
+            }
+          }}
+          className="group relative h-6 -mt-3 pt-2.5 w-full cursor-pointer flex items-center"
         >
-          <div className="h-[2.5px] group-hover:h-[4px] w-full bg-white/18 transition-all overflow-hidden">
+          <div className="h-[3px] group-hover:h-[5px] group-focus-visible:h-[5px] w-full bg-white/22 transition-all overflow-hidden">
             <div
               className="h-full bg-white/95 transition-all duration-100"
               style={{
@@ -1576,7 +1668,7 @@ export function LyricsOverlay({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 px-5 pb-3 pt-1">
+        <div className="flex items-center justify-between gap-4 px-5 pb-3 pt-0.5">
           {/* Left Zone: Mini Track Card (Full-Screen) / Time (Split) */}
           {isFull ? (
             <div className="flex items-center gap-3 min-w-0 w-[260px] max-w-[30vw]">
@@ -1589,7 +1681,7 @@ export function LyricsOverlay({
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center">
-                    <Disc3 className="h-5 w-5 text-white/40" />
+                    <Disc3 aria-hidden="true" className="h-5 w-5 text-white/50" />
                   </div>
                 )}
               </div>
@@ -1597,13 +1689,13 @@ export function LyricsOverlay({
                 <div className="truncate text-xs font-semibold text-white">
                   {playback.title || "No Track Playing"}
                 </div>
-                <div className="truncate text-[11px] text-white/60">
+                <div className="truncate text-xs text-white/70">
                   {playback.artist || "YouTube Music"}
                 </div>
               </div>
             </div>
           ) : (
-            <div className="text-xs tabular-nums text-white/70 w-24 shrink-0">
+            <div className="text-xs tabular-nums text-white/78 w-24 shrink-0">
               {formatTime(liveMs)} / {formatTime(playback.duration_ms)}
             </div>
           )}
@@ -1614,21 +1706,23 @@ export function LyricsOverlay({
               type="button"
               onClick={() => sendPlayback({ action: "previous" })}
               aria-label="Previous Track"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+              title="Previous Track"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 hover:bg-white/14 hover:text-white active:scale-95 transition-all cursor-pointer"
             >
-              <SkipBack className="h-4 w-4 fill-current" />
+              <SkipBack aria-hidden="true" className="h-4 w-4 fill-current" />
             </button>
 
             <button
               type="button"
               onClick={() => sendPlayback({ action: "play_pause" })}
               aria-label={playback.is_playing ? "Pause" : "Play"}
+              title={playback.is_playing ? "Pause (Space)" : "Play (Space)"}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-zinc-950 shadow-lg hover:scale-105 active:scale-95 transition-transform cursor-pointer"
             >
               {playback.is_playing ? (
-                <Pause className="h-4 w-4 fill-current" />
+                <Pause aria-hidden="true" className="h-4 w-4 fill-current" />
               ) : (
-                <Play className="h-4 w-4 fill-current ml-0.5" />
+                <Play aria-hidden="true" className="h-4 w-4 fill-current ml-0.5" />
               )}
             </button>
 
@@ -1636,26 +1730,36 @@ export function LyricsOverlay({
               type="button"
               onClick={() => sendPlayback({ action: "next" })}
               aria-label="Next Track"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+              title="Next Track"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 hover:bg-white/14 hover:text-white active:scale-95 transition-all cursor-pointer"
             >
-              <SkipForward className="h-4 w-4 fill-current" />
+              <SkipForward aria-hidden="true" className="h-4 w-4 fill-current" />
             </button>
           </div>
 
           {/* Right Zone: Time, Volume & Queue Toggle */}
           <div className="flex items-center justify-end gap-2.5 w-[260px] max-w-[34vw] shrink-0">
             {isFull ? (
-              <span className="hidden md:inline text-xs tabular-nums text-white/60">
+              <span className="hidden md:inline text-xs tabular-nums text-white/75">
                 {formatTime(liveMs)} / {formatTime(playback.duration_ms)}
               </span>
             ) : null}
 
             <div className="hidden sm:flex items-center gap-1.5">
-              {playback.volume <= 0.01 ? (
-                <VolumeX className="h-4 w-4 text-white/60 shrink-0" />
-              ) : (
-                <Volume2 className="h-4 w-4 text-white/60 shrink-0" />
-              )}
+              <button
+                type="button"
+                onClick={() => sendPlayback({ action: "toggle_mute" })}
+                aria-label={playback.volume <= 0.01 ? "Unmute" : "Mute"}
+                aria-pressed={playback.volume <= 0.01}
+                title={playback.volume <= 0.01 ? "Unmute (M)" : "Mute (M)"}
+                className="flex h-7 w-7 items-center justify-center rounded-full text-white/78 hover:bg-white/12 hover:text-white active:scale-95 transition-all cursor-pointer"
+              >
+                {playback.volume <= 0.01 ? (
+                  <VolumeX aria-hidden="true" className="h-4 w-4 shrink-0" />
+                ) : (
+                  <Volume2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+                )}
+              </button>
               <input
                 type="range"
                 min={0}
@@ -1666,7 +1770,8 @@ export function LyricsOverlay({
                   sendPlayback({ action: "set_volume", value: vol });
                 }}
                 aria-label="Volume"
-                className="w-16 accent-white cursor-pointer"
+                style={{ accentColor: palette.accent_color }}
+                className="w-16 cursor-pointer"
               />
             </div>
 
@@ -1675,16 +1780,20 @@ export function LyricsOverlay({
               onClick={() =>
                 setRightTab((t) => (t === "queue" ? "lyrics" : "queue"))
               }
+              aria-label={
+                rightTab === "queue" ? "Back to Synced Lyrics" : "Up Next Queue"
+              }
+              aria-pressed={rightTab === "queue"}
               title={
                 rightTab === "queue" ? "Back to Synced Lyrics" : "Up Next Queue"
               }
-              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+              className={`flex h-8 w-8 items-center justify-center rounded-full active:scale-95 transition-all cursor-pointer ${
                 rightTab === "queue"
-                  ? "bg-white/22 text-white"
-                  : "text-white/70 hover:bg-white/12 hover:text-white"
+                  ? "bg-white/24 text-white"
+                  : "text-white/80 hover:bg-white/14 hover:text-white"
               }`}
             >
-              <ListMusic className="h-4 w-4" />
+              <ListMusic aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
         </div>

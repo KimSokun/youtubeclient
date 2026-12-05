@@ -278,6 +278,9 @@ export function showShortcutHud(text: string): void {
   if (!el) {
     el = document.createElement("div");
     el.id = HUD_ID;
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    el.setAttribute("aria-atomic", "true");
     el.style.position = "fixed";
     el.style.left = "50%";
     el.style.bottom = "96px";

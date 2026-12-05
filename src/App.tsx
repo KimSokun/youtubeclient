@@ -56,6 +56,7 @@ export function PanelHost({
     return (
       <SettingsModal
         config={config}
+        palette={palette}
         customBgUrl={customBgUrl}
         saveStatus={saveStatus}
         saveError={saveError}
@@ -72,6 +73,7 @@ export function PanelHost({
     return (
       <DeviceConnectModal
         config={config}
+        accentColor={palette.accent_color}
         onConfigChange={onConfigChange}
         onClose={() => onPanelChange("none")}
       />

@@ -170,7 +170,37 @@ function buildThemeCss(
       border-radius: 9999px;
     }
     ::-webkit-scrollbar-thumb:hover {
-      background: rgba(255, 255, 255, 0.32);
+      background: rgba(255, 255, 255, 0.34);
+    }
+
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      #nav-bar-background.ytmusic-app-layout,
+      #player-bar-background.ytmusic-app-layout,
+      #guide-wrapper.ytmusic-app-layout,
+      ytmusic-app-layout:not([guide-persistent-and-visible]) #mini-guide-background.ytmusic-app-layout {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+      #nav-bar-background.ytmusic-app-layout {
+        background: #101116 !important;
+        border-bottom-color: rgba(255, 255, 255, 0.24) !important;
+      }
+      #guide-wrapper.ytmusic-app-layout,
+      ytmusic-app-layout:not([guide-persistent-and-visible]) #mini-guide-background.ytmusic-app-layout {
+        background: #0d0e13 !important;
+        border-right-color: rgba(255, 255, 255, 0.24) !important;
+      }
+      #player-bar-background.ytmusic-app-layout {
+        background: #121319 !important;
+        border-top-color: rgba(255, 255, 255, 0.28) !important;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
     }
   `;
 

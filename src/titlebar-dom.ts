@@ -208,11 +208,19 @@ export const TITLEBAR_CSS = `
     transition: background-color 120ms ease, color 120ms ease;
   }
   .ptb-nav-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.12);
     color: #fff;
   }
   .ptb-nav-btn:active {
-    background: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.18);
+    transform: scale(0.95);
+  }
+  .ptb-nav-btn:focus-visible,
+  .ptb-pill:focus-visible,
+  .ptb-btn:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px var(--tb-accent);
   }
   .ptb-drag {
     display: flex;
@@ -250,9 +258,9 @@ export const TITLEBAR_CSS = `
     flex-shrink: 0;
   }
   .ptb-dev {
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 500;
-    color: rgba(255, 255, 255, 0.48);
+    color: rgba(255, 255, 255, 0.68);
     letter-spacing: 0.02em;
     flex-shrink: 0;
   }
@@ -315,21 +323,43 @@ export const TITLEBAR_CSS = `
     border-radius: 8px;
     border: 1px solid transparent;
     background: transparent;
-    color: rgba(255, 255, 255, 0.8);
+    color: rgba(255, 255, 255, 0.86);
     font-size: 12px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
     gap: 5px;
     cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 100ms ease;
   }
   .ptb-pill:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.12);
     color: #fff;
   }
   .ptb-pill:active {
-    background: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.18);
+    transform: scale(0.97);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ptb,
+    .ptb-nav-btn,
+    .ptb-pill,
+    .ptb-btn {
+      transition: none;
+    }
+    .ptb-eq i {
+      animation: none;
+      transform: scaleY(0.7);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .ptb {
+      background: #101116;
+      border-bottom-color: rgba(255, 255, 255, 0.28);
+    }
+    .ptb-pill[data-active="true"] {
+      border-color: #ffffff;
+    }
   }
   .ptb-pill[data-active="true"] {
     background: rgba(255, 255, 255, 0.15);
@@ -511,6 +541,8 @@ export function createNativeTitlebar(
   devicesBtn.type = "button";
   devicesBtn.className = "ptb-pill";
   devicesBtn.title = "Connect to Device / Audio Output";
+  devicesBtn.setAttribute("aria-label", "Connect to Device");
+  devicesBtn.setAttribute("aria-pressed", "false");
   devicesBtn.appendChild(svgIcon(ICONS.cast, 15));
   const devicesSpan = document.createElement("span");
   devicesSpan.textContent = "Devices";
@@ -522,6 +554,7 @@ export function createNativeTitlebar(
   themeBtn.type = "button";
   themeBtn.className = "ptb-pill";
   themeBtn.title = "Cycle Theme";
+  themeBtn.setAttribute("aria-label", "Cycle Theme");
   themeBtn.appendChild(svgIcon(ICONS.theme, 15));
   const themeSpan = document.createElement("span");
   themeSpan.textContent = "Dynamic";
@@ -533,6 +566,8 @@ export function createNativeTitlebar(
   lyricsBtn.type = "button";
   lyricsBtn.className = "ptb-pill";
   lyricsBtn.title = "Synced Lyrics (Ctrl+Shift+L)";
+  lyricsBtn.setAttribute("aria-label", "Toggle Synced Lyrics");
+  lyricsBtn.setAttribute("aria-pressed", "false");
   lyricsBtn.appendChild(svgIcon(ICONS.lyrics, 15));
   const lyricsSpan = document.createElement("span");
   lyricsSpan.textContent = "Lyrics";
@@ -543,7 +578,9 @@ export function createNativeTitlebar(
   const settingsBtn = document.createElement("button");
   settingsBtn.type = "button";
   settingsBtn.className = "ptb-pill";
-  settingsBtn.title = "Settings";
+  settingsBtn.title = "Settings (Ctrl+,)";
+  settingsBtn.setAttribute("aria-label", "Open Settings");
+  settingsBtn.setAttribute("aria-pressed", "false");
   settingsBtn.appendChild(svgIcon(ICONS.settings, 15));
   const settingsSpan = document.createElement("span");
   settingsSpan.textContent = "Settings";
@@ -630,11 +667,15 @@ export function createNativeTitlebar(
 
   return {
     setActivePanel(panel: OverlayPanel) {
-      devicesBtn.dataset.active = String(panel === "devices");
-      lyricsBtn.dataset.active = String(
-        panel === "lyrics_split" || panel === "lyrics_full",
-      );
-      settingsBtn.dataset.active = String(panel === "settings");
+      const devActive = panel === "devices";
+      const lyrActive = panel === "lyrics_split" || panel === "lyrics_full";
+      const setActive = panel === "settings";
+      devicesBtn.dataset.active = String(devActive);
+      devicesBtn.setAttribute("aria-pressed", String(devActive));
+      lyricsBtn.dataset.active = String(lyrActive);
+      lyricsBtn.setAttribute("aria-pressed", String(lyrActive));
+      settingsBtn.dataset.active = String(setActive);
+      settingsBtn.setAttribute("aria-pressed", String(setActive));
     },
     setPlayback(snapshot: PlaybackSnapshot | null) {
       eqIndicator.dataset.playing = String(Boolean(snapshot?.is_playing));

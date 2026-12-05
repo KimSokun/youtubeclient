@@ -394,6 +394,14 @@ export function MusicVisualizer({
         }
       }
 
+      const reducedMotion = window.matchMedia?.(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      if (reducedMotion) {
+        return;
+      }
+
       if (playing) {
         idleFrames = 0;
         rafId = window.requestAnimationFrame(draw);
