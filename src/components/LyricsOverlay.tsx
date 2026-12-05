@@ -40,8 +40,11 @@ import type {
 } from "../types/ipc";
 import {
   playYtmQueueItem,
+  readYtmCaptionTracks,
   readYtmNativeLyrics,
   readYtmQueueItems,
+  setYtmCaptionTrack,
+  type YtmCaptionTrack,
   type YtmQueueItem,
 } from "../ytm-bridge";
 import { MusicVisualizer } from "./MusicVisualizer";
@@ -74,6 +77,22 @@ const QUICK_ARTWORKS: Array<{ id: ArtworkStyleMode; label: string }> = [
   { id: "floating_3d", label: "3D Float" },
   { id: "cinema_focus", label: "Cinema" },
 ];
+
+const QUICK_TRANSLATE_PRIMARY = [
+  { code: "km", label: "Khmer (ភាសាខ្មែរ)", badge: "ខ្មែរ" },
+  { code: "en", label: "English", badge: "EN" },
+] as const;
+
+const OTHER_TRANSLATE_LANGUAGES = [
+  { code: "vi", label: "Vietnamese (Tiếng Việt)" },
+  { code: "ja", label: "Japanese (日本語)" },
+  { code: "ko", label: "Korean (한국어)" },
+  { code: "zh-CN", label: "Chinese Simplified (简体中文)" },
+  { code: "th", label: "Thai (ภาษาไทย)" },
+  { code: "es", label: "Spanish (Español)" },
+  { code: "fr", label: "French (Français)" },
+  { code: "de", label: "German (Deutsch)" },
+] as const;
 
 function formatTime(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -433,11 +452,15 @@ export function LyricsOverlay({
   const [translations, setTranslations] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [translating, setTranslating] = useState(false);
+  const [translateError, setTranslateError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [liveMs, setLiveMs] = useState(() => getLivePositionMs());
   const [offsetMs, setOffsetMs] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [visualsOpen, setVisualsOpen] = useState(false);
+  const [translateOpen, setTranslateOpen] = useState(false);
+  const [captionTracks, setCaptionTracks] = useState<YtmCaptionTrack[]>([]);
+  const [activeCaptionKey, setActiveCaptionKey] = useState<string | null>(null);
   const [customTitle, setCustomTitle] = useState("");
   const [customArtist, setCustomArtist] = useState("");
 
@@ -457,7 +480,19 @@ export function LyricsOverlay({
 
   const trackId = `${playback.title.trim()}::${playback.artist.trim()}::${playback.album.trim()}`;
 
-  // Escape key closes search drawer first, or exits lyrics view
+  const refreshCaptionTracks = useCallback(() => {
+    const state = readYtmCaptionTracks();
+    setCaptionTracks(state.tracks);
+    setActiveCaptionKey(state.activeKey);
+  }, []);
+
+  useEffect(() => {
+    refreshCaptionTracks();
+    const t = window.setTimeout(refreshCaptionTracks, 750);
+    return () => window.clearTimeout(t);
+  }, [trackId, translateOpen, refreshCaptionTracks]);
+
+  // Escape key closes open popovers/search first, or exits lyrics view
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -466,11 +501,21 @@ export function LyricsOverlay({
         setSearchOpen(false);
         return;
       }
+      if (translateOpen) {
+        e.preventDefault();
+        setTranslateOpen(false);
+        return;
+      }
+      if (visualsOpen) {
+        e.preventDefault();
+        setVisualsOpen(false);
+        return;
+      }
       onModeChange("none");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onModeChange, searchOpen]);
+  }, [onModeChange, searchOpen, translateOpen, visualsOpen]);
 
   // Sync immediately when paused or seeked without burning CPU on an idle rAF loop
   useEffect(() => {
@@ -643,10 +688,12 @@ export function LyricsOverlay({
     ) {
       setTranslations(null);
       setTranslating(false);
+      setTranslateError(null);
       return;
     }
 
     setTranslating(true);
+    setTranslateError(null);
     void invoke<string[]>("translate_lyrics", {
       trackKey: lyrics.track_key,
       targetLang: config.lyrics.target_language,
@@ -656,10 +703,18 @@ export function LyricsOverlay({
         if (translateSeqRef.current !== seq) return;
         setTranslations(translated);
         setTranslating(false);
+        setTranslateError(null);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (translateSeqRef.current !== seq) return;
         setTranslating(false);
+        setTranslateError(
+          err instanceof Error
+            ? err.message
+            : typeof err === "string"
+              ? err
+              : "Translation unavailable",
+        );
       });
   }, [
     lyrics,
@@ -760,12 +815,23 @@ export function LyricsOverlay({
     );
   }, [lyrics, activeIndex, effectiveMs]);
 
-  const toggleTranslation = () => {
+  const selectTranslationLanguage = (langCode: string | null) => {
+    if (!langCode) {
+      onConfigChange({
+        ...config,
+        lyrics: {
+          ...config.lyrics,
+          translation_enabled: false,
+        },
+      });
+      return;
+    }
     onConfigChange({
       ...config,
       lyrics: {
         ...config.lyrics,
-        translation_enabled: !config.lyrics.translation_enabled,
+        translation_enabled: true,
+        target_language: langCode,
       },
     });
   };
@@ -797,10 +863,11 @@ export function LyricsOverlay({
       className={
         isFull
           ? "pointer-events-auto fixed inset-0 z-40 flex flex-col overflow-hidden text-white select-none"
-          : "k2-glass-surface pointer-events-auto fixed top-0 right-0 bottom-0 z-40 w-[440px] max-w-[92vw] flex flex-col overflow-hidden text-white border-l border-white/12 shadow-2xl select-none"
+          : "k2-glass-surface pointer-events-auto fixed top-0 right-0 bottom-0 z-40 w-[440px] max-w-[92vw] flex flex-col overflow-hidden text-white border-l border-white/14 shadow-2xl select-none"
       }
       style={{
-        background: `linear-gradient(145deg, ${palette.bg_primary}, rgba(10, 11, 16, 0.96))`,
+        backgroundColor: "#0a0b10",
+        backgroundImage: `linear-gradient(145deg, ${palette.bg_primary}, rgba(10, 11, 16, 0.98))`,
       }}
     >
       {/* Seamless full-bleed background: exact 0px crisp custom photo OR dreamy ytm-rs ambient art */}
@@ -832,22 +899,24 @@ export function LyricsOverlay({
             }}
             className="h-full w-full object-cover transition-all duration-300"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/32 via-black/34 to-black/72" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/44 to-black/78" />
         </div>
       ) : playback.cover_url ? (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#09090d]">
           <img
             src={playback.cover_url}
             alt=""
-            className="pulse-ambient-bg h-full w-full object-cover opacity-75 blur-[88px] saturate-[1.65]"
+            className={`pulse-ambient-bg h-full w-full object-cover blur-[88px] saturate-[1.55] ${
+              isFull ? "opacity-60" : "opacity-42"
+            }`}
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/26 via-black/30 to-black/68" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/46 to-black/82" />
         </div>
       ) : (
         <div
-          className="pointer-events-none absolute inset-0"
+          className="pointer-events-none absolute inset-0 bg-[#09090d]"
           style={{
-            background: `radial-gradient(circle at 24% 30%, ${palette.accent_glow}, transparent 58%)`,
+            backgroundImage: `radial-gradient(circle at 24% 30%, ${palette.accent_glow}, transparent 58%)`,
           }}
         />
       )}
@@ -895,19 +964,19 @@ export function LyricsOverlay({
         </div>
       ) : null}
 
-      {/* Whisper-Quiet Floating Top Controls (blends cleanly into ambient stage like ytm-rs) */}
+      {/* Whisper-Quiet Floating Top Controls (panel-width aware so Split View never overlaps) */}
       <header
         className={
           isFull
             ? "relative z-20 shrink-0 px-4 sm:px-6 pt-3 pb-1"
-            : "k2-glass-surface relative z-20 shrink-0 border-b border-white/10 bg-black/28 px-4 py-2.5 backdrop-blur-md"
+            : "k2-glass-surface relative z-20 shrink-0 border-b border-white/10 bg-black/28 px-3.5 py-2.5 backdrop-blur-md"
         }
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
           {/* Left segmented view switcher */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 max-w-full">
             {!isFull ? (
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-white/95">
+              <div className="flex items-center gap-1.5 shrink-0 text-xs font-semibold text-white/95">
                 <Music2
                   aria-hidden="true"
                   className="h-3.5 w-3.5 shrink-0"
@@ -919,7 +988,7 @@ export function LyricsOverlay({
               <div
                 role="tablist"
                 aria-label="Lyrics and Queue views"
-                className="k2-glass-surface flex items-center gap-1 rounded-full bg-white/[0.08] p-0.5 backdrop-blur-md opacity-88 hover:opacity-100 transition-opacity"
+                className="k2-glass-surface flex items-center gap-1 shrink-0 rounded-full bg-white/[0.08] p-0.5 backdrop-blur-md opacity-88 hover:opacity-100 transition-opacity"
               >
                 <button
                   type="button"
@@ -953,16 +1022,20 @@ export function LyricsOverlay({
               <span
                 role="status"
                 aria-live="polite"
-                className="rounded-full bg-white/12 px-2.5 py-0.5 text-xs text-white/90"
+                className="truncate rounded-full bg-white/12 px-2.5 py-0.5 text-xs text-white/90"
               >
-                Translating ({config.lyrics.target_language.toUpperCase()})…
+                {isFull
+                  ? `Translating (${config.lyrics.target_language.toUpperCase()})…`
+                  : `${config.lyrics.target_language.toUpperCase()}…`}
               </span>
             ) : null}
           </div>
 
-          {/* Right quiet floating action cluster */}
+          {/* Right quiet floating action cluster (wraps gracefully instead of overlapping Left) */}
           <div
-            className={`flex items-center gap-1.5 shrink-0 transition-opacity duration-200 ${
+            className={`flex flex-wrap items-center justify-end ml-auto max-w-full transition-opacity duration-200 ${
+              isFull ? "gap-1.5" : "gap-1"
+            } ${
               isFull && !visualsOpen && !searchOpen
                 ? "opacity-85 hover:opacity-100 focus-within:opacity-100"
                 : "opacity-100"
@@ -973,7 +1046,9 @@ export function LyricsOverlay({
                 title="Adjust Lyrics Sync Timing"
                 role="group"
                 aria-label="Lyrics Sync Timing Offset"
-                className="k2-glass-surface hidden sm:flex items-center rounded-full bg-white/[0.1] border border-white/12 overflow-hidden backdrop-blur-md"
+                className={`k2-glass-surface ${
+                  isFull ? "hidden sm:flex" : "flex"
+                } items-center rounded-full bg-white/[0.1] border border-white/12 overflow-hidden backdrop-blur-md`}
               >
                 <button
                   type="button"
@@ -1009,45 +1084,68 @@ export function LyricsOverlay({
               type="button"
               onClick={() => {
                 setVisualsOpen((v) => !v);
+                setTranslateOpen(false);
                 setSearchOpen(false);
               }}
               aria-expanded={visualsOpen}
               aria-label="Music Visual Styles"
               title="Music Visual Styles (Visualizer & Artwork)"
-              className={`k2-glass-surface flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
+              className={`k2-glass-surface flex items-center justify-center gap-1.5 rounded-full ${
+                isFull ? "h-8 px-2.5" : "h-8 w-8"
+              } text-xs font-medium backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
                 visualsOpen
                   ? "bg-white/24 text-white border border-white/30"
                   : "bg-white/[0.1] text-white/90 hover:bg-white/18 hover:text-white"
               }`}
             >
-              <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Visuals</span>
+              <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              {isFull ? <span className="hidden md:inline">Visuals</span> : null}
             </button>
 
             <button
               type="button"
-              onClick={toggleTranslation}
+              onClick={() => {
+                setTranslateOpen((v) => !v);
+                setVisualsOpen(false);
+                setSearchOpen(false);
+              }}
+              aria-expanded={translateOpen}
               aria-pressed={config.lyrics.translation_enabled}
-              aria-label={`Toggle Real-Time Translation (${config.lyrics.target_language.toUpperCase()})`}
-              title="Toggle Real-Time Translation"
-              className={`k2-glass-surface flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
+              aria-label={`Translate lyrics (${
                 config.lyrics.translation_enabled
+                  ? config.lyrics.target_language.toUpperCase()
+                  : "Off — choose Khmer or English"
+              })`}
+              title="Translate Lyrics (Khmer / English)"
+              className={`k2-glass-surface flex items-center justify-center gap-1.5 rounded-full ${
+                isFull || config.lyrics.translation_enabled
+                  ? "h-8 px-2.5"
+                  : "h-8 w-8"
+              } text-xs font-medium backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
+                config.lyrics.translation_enabled || translateOpen
                   ? "bg-white/24 text-white border border-white/30"
                   : "bg-white/[0.1] text-white/90 hover:bg-white/18 hover:text-white"
               }`}
             >
-              <Languages aria-hidden="true" className="h-3.5 w-3.5" />
-              <span>
-                {config.lyrics.translation_enabled
-                  ? config.lyrics.target_language.toUpperCase()
-                  : "Translate"}
-              </span>
+              <Languages aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              {config.lyrics.translation_enabled ? (
+                <span>
+                  {config.lyrics.target_language === "km"
+                    ? "ខ្មែរ"
+                    : config.lyrics.target_language === "en"
+                      ? "EN"
+                      : config.lyrics.target_language.toUpperCase()}
+                </span>
+              ) : isFull ? (
+                <span>Translate</span>
+              ) : null}
             </button>
 
             <button
               type="button"
               onClick={() => {
                 setSearchOpen((v) => !v);
+                setTranslateOpen(false);
                 setVisualsOpen(false);
               }}
               aria-expanded={searchOpen}
@@ -1110,6 +1208,148 @@ export function LyricsOverlay({
             </button>
           </div>
         </div>
+
+        {/* Collapsible Translate & Artist Subtitles (CC) Drawer */}
+        {translateOpen ? (
+          <div className="k2-glass-surface mt-2.5 flex flex-col gap-2.5 rounded-2xl border border-white/16 bg-zinc-950/92 px-4 py-3 backdrop-blur-2xl shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Translation Language"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span className="text-xs font-semibold uppercase tracking-wider text-white/75 mr-1">
+                  Translate
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={!config.lyrics.translation_enabled}
+                  onClick={() => selectTranslationLanguage(null)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
+                    !config.lyrics.translation_enabled
+                      ? "bg-white text-zinc-950 font-semibold"
+                      : "bg-white/12 text-white/90 hover:bg-white/22"
+                  }`}
+                >
+                  Off
+                </button>
+                {QUICK_TRANSLATE_PRIMARY.map((lang) => {
+                  const active =
+                    config.lyrics.translation_enabled &&
+                    config.lyrics.target_language === lang.code;
+                  return (
+                    <button
+                      key={lang.code}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => selectTranslationLanguage(lang.code)}
+                      className={`rounded-full px-3 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
+                        active
+                          ? "bg-white text-zinc-950 font-semibold"
+                          : "bg-white/12 text-white/90 hover:bg-white/22"
+                      }`}
+                    >
+                      {lang.label}
+                    </button>
+                  );
+                })}
+                <label htmlFor="k2-quick-translate-other" className="sr-only">
+                  Other translation language
+                </label>
+                <select
+                  id="k2-quick-translate-other"
+                  value={
+                    OTHER_TRANSLATE_LANGUAGES.some(
+                      (l) => l.code === config.lyrics.target_language,
+                    )
+                      ? config.lyrics.target_language
+                      : ""
+                  }
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      selectTranslationLanguage(e.target.value);
+                    }
+                  }}
+                  className="rounded-full border border-white/18 bg-zinc-900 px-3 py-1 text-xs text-white focus:border-white/50 focus:outline-none cursor-pointer"
+                >
+                  <option value="">More languages…</option>
+                  {OTHER_TRANSLATE_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {translateError ? (
+                <span role="alert" className="text-xs text-rose-300">
+                  {translateError}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="border-t border-white/10 pt-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Artist Subtitles"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span className="text-xs font-semibold uppercase tracking-wider text-white/75 mr-1">
+                  Artist Subtitles
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={activeCaptionKey === null}
+                  onClick={() => {
+                    setYtmCaptionTrack(null);
+                    setActiveCaptionKey(null);
+                  }}
+                  className={`rounded-full px-3 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
+                    activeCaptionKey === null
+                      ? "bg-white text-zinc-950 font-semibold"
+                      : "bg-white/12 text-white/90 hover:bg-white/22"
+                  }`}
+                >
+                  Off
+                </button>
+                {captionTracks.length > 0 ? (
+                  captionTracks.map((track) => {
+                    const active = activeCaptionKey === track.key;
+                    return (
+                      <button
+                        key={track.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setYtmCaptionTrack(track);
+                          setActiveCaptionKey(track.key);
+                        }}
+                        className={`rounded-full px-3 py-1 text-xs font-medium active:scale-95 transition-all cursor-pointer ${
+                          active
+                            ? "bg-white text-zinc-950 font-semibold"
+                            : "bg-white/12 text-white/90 hover:bg-white/22"
+                        }`}
+                      >
+                        {track.label}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <span className="text-xs text-white/65 px-1">
+                    No subtitles by artist for this track
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={refreshCaptionTracks}
+                aria-label="Re-check artist subtitles"
+                className="text-xs font-medium text-white/75 hover:text-white cursor-pointer"
+              >
+                Re-check
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Collapsible Live Music Visuals Bar */}
         {visualsOpen ? (
@@ -1364,18 +1604,24 @@ export function LyricsOverlay({
                         : "hover:bg-white/[0.09]"
                     }`}
                   >
-                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-white/10">
+                    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-white/10 ring-1 ring-white/12">
+                      <div className="flex h-full w-full items-center justify-center">
+                        <Music2
+                          aria-hidden="true"
+                          className="h-4 w-4 text-white/55"
+                        />
+                      </div>
                       {item.coverUrl ? (
                         <img
                           src={item.coverUrl}
                           alt=""
-                          className="h-full w-full object-cover"
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = "none";
+                          }}
+                          className="absolute inset-0 h-full w-full object-cover"
                         />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center">
-                          <Music2 aria-hidden="true" className="h-4 w-4 text-white/50" />
-                        </div>
-                      )}
+                      ) : null}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div
@@ -1668,10 +1914,14 @@ export function LyricsOverlay({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 px-5 pb-3 pt-0.5">
+        <div
+          className={`flex items-center justify-between pb-3 pt-0.5 ${
+            isFull ? "gap-4 px-5" : "gap-2 px-4"
+          }`}
+        >
           {/* Left Zone: Mini Track Card (Full-Screen) / Time (Split) */}
           {isFull ? (
-            <div className="flex items-center gap-3 min-w-0 w-[260px] max-w-[30vw]">
+            <div className="flex flex-1 items-center gap-3 min-w-0">
               <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-white/10 ring-1 ring-white/15">
                 {playback.cover_url ? (
                   <img
@@ -1695,13 +1945,17 @@ export function LyricsOverlay({
               </div>
             </div>
           ) : (
-            <div className="text-xs tabular-nums text-white/78 w-24 shrink-0">
+            <div className="text-xs tabular-nums text-white/78 shrink-0">
               {formatTime(liveMs)} / {formatTime(playback.duration_ms)}
             </div>
           )}
 
           {/* Center Zone: Clean Transport Controls */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div
+            className={`flex items-center shrink-0 ${
+              isFull ? "gap-3" : "gap-1.5"
+            }`}
+          >
             <button
               type="button"
               onClick={() => sendPlayback({ action: "previous" })}
@@ -1738,7 +1992,13 @@ export function LyricsOverlay({
           </div>
 
           {/* Right Zone: Time, Volume & Queue Toggle */}
-          <div className="flex items-center justify-end gap-2.5 w-[260px] max-w-[34vw] shrink-0">
+          <div
+            className={
+              isFull
+                ? "flex flex-1 min-w-0 items-center justify-end gap-2.5"
+                : "flex items-center justify-end gap-1.5 shrink-0"
+            }
+          >
             {isFull ? (
               <span className="hidden md:inline text-xs tabular-nums text-white/75">
                 {formatTime(liveMs)} / {formatTime(playback.duration_ms)}
@@ -1771,7 +2031,7 @@ export function LyricsOverlay({
                 }}
                 aria-label="Volume"
                 style={{ accentColor: palette.accent_color }}
-                className="w-16 cursor-pointer"
+                className={isFull ? "w-16 cursor-pointer" : "w-12 cursor-pointer"}
               />
             </div>
 

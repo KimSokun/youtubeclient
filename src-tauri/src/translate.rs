@@ -267,6 +267,7 @@ async fn translate_batch(
     let payload: serde_json::Value = resp.json().await?;
     let full_text = extract_translated_text(&payload);
     let mut split: Vec<String> = full_text
+        .trim_end_matches(['\r', '\n'])
         .split('\n')
         .map(|s| s.trim().to_string())
         .collect();

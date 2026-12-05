@@ -97,7 +97,7 @@ impl AppState {
     ) -> AppResult<Self> {
         // Tuned persistent connection pool with warm TLS reuse across LRCLIB, Translate & album art.
         let http_client = reqwest::Client::builder()
-            .user_agent("K2YouTubeMusic/0.2.4")
+            .user_agent("K2YouTubeMusic/0.2.5")
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(6)

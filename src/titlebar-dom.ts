@@ -218,15 +218,16 @@ export const TITLEBAR_CSS = `
   .ptb-nav-btn:focus-visible,
   .ptb-pill:focus-visible,
   .ptb-btn:focus-visible {
-    outline: 2px solid #ffffff;
+    outline: 2px solid rgba(255, 255, 255, 0.9);
     outline-offset: -2px;
-    box-shadow: inset 0 0 0 2px var(--tb-accent);
+    box-shadow: inset 0 0 0 3px rgba(10, 11, 16, 0.65);
   }
   .ptb-drag {
     display: flex;
     align-items: center;
     gap: 9px;
     min-width: 0;
+    overflow: hidden;
     height: 100%;
     flex: 1;
     cursor: default;
@@ -300,6 +301,8 @@ export const TITLEBAR_CSS = `
     color: rgba(255, 255, 255, 0.76);
     padding-left: 9px;
     border-left: 1px solid rgba(255, 255, 255, 0.11);
+    min-width: 0;
+    flex-shrink: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

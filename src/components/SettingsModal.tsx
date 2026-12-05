@@ -61,8 +61,8 @@ interface SettingsModalProps {
 
 const LANGUAGES = [
   { code: "km", label: "Khmer (ភាសាខ្មែរ)" },
-  { code: "vi", label: "Vietnamese (Tiếng Việt)" },
   { code: "en", label: "English" },
+  { code: "vi", label: "Vietnamese (Tiếng Việt)" },
   { code: "ja", label: "Japanese (日本語)" },
   { code: "ko", label: "Korean (한국어)" },
   { code: "zh-CN", label: "Chinese Simplified (简体中文)" },
@@ -755,7 +755,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/90">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-zinc-300">
-                v0.2.4
+                v0.2.5
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-zinc-300">
@@ -1845,7 +1845,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/14 px-2 py-0.5 text-[11px] font-medium text-white/90">
-                        v0.2.4
+                        v0.2.5
                       </span>
                     </div>
                     <p className="text-xs text-zinc-300 mt-1">

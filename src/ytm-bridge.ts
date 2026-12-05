@@ -4,14 +4,63 @@ import type { AudioOutputDevice, PlaybackSnapshot } from "./types/ipc";
 type SnapshotListener = (snapshot: PlaybackSnapshot) => void;
 
 /**
- * Upgrades small YouTube Music thumbnail URLs (`=w60-h60` / `=w120-h120`) to crisp high-res artwork.
+ * Upgrades YouTube Music thumbnail URLs (`=w60-h60` / `=w120-h120`) to crisp target size,
+ * while filtering out 1x1 `data:image/gif` lazy-load placeholders.
  */
-function upgradeArtworkUrl(raw: string | null | undefined): string | null {
+function upgradeArtworkUrl(
+  raw: string | null | undefined,
+  size = 544,
+): string | null {
   if (!raw) return null;
-  if (raw.includes("googleusercontent.com")) {
-    return raw.replace(/=w\d+-h\d+[^&]*/i, "=w544-h544-l90-rj");
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("about:") ||
+    trimmed.startsWith("blob:")
+  ) {
+    return null;
   }
-  return raw;
+  if (trimmed.includes("googleusercontent.com")) {
+    return trimmed.replace(/=w\d+-h\d+[^&]*/i, `=w${size}-h${size}-l90-rj`);
+  }
+  return trimmed;
+}
+
+type PolymerThumbnailEntry = { url?: string };
+type PolymerQueueItemData = {
+  videoId?: string;
+  thumbnail?: { thumbnails?: PolymerThumbnailEntry[] };
+  playlistPanelVideoRenderer?: {
+    videoId?: string;
+    thumbnail?: { thumbnails?: PolymerThumbnailEntry[] };
+  };
+};
+type PolymerQueueElement = HTMLElement & {
+  data?: PolymerQueueItemData;
+  __data?: { data?: PolymerQueueItemData };
+};
+
+function readQueueItemCoverUrl(node: PolymerQueueElement): string | null {
+  const img = node.querySelector<HTMLImageElement>("img");
+  const fromDom = upgradeArtworkUrl(img?.currentSrc || img?.src, 120);
+  if (fromDom) return fromDom;
+
+  const data = node.data ?? node.__data?.data;
+  const thumbs =
+    data?.thumbnail?.thumbnails ??
+    data?.playlistPanelVideoRenderer?.thumbnail?.thumbnails;
+  if (Array.isArray(thumbs) && thumbs.length > 0) {
+    const rawThumb = thumbs[thumbs.length - 1]?.url;
+    const upgraded = upgradeArtworkUrl(rawThumb, 120);
+    if (upgraded) return upgraded;
+  }
+
+  const videoId = data?.videoId ?? data?.playlistPanelVideoRenderer?.videoId;
+  if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+    return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  }
+  return null;
 }
 
 function isViewsOrMetric(text: string): boolean {
@@ -105,7 +154,7 @@ export function readYtmQueueItems(): YtmQueueItem[] {
       node.querySelector(".duration, yt-formatted-string.duration")
         ?.textContent ?? ""
     ).trim();
-    const img = node.querySelector<HTMLImageElement>("img");
+    const coverUrl = readQueueItemCoverUrl(node as PolymerQueueElement);
     const selected =
       node.hasAttribute("selected") ||
       node.getAttribute("play-button-state") === "playing" ||
@@ -115,7 +164,7 @@ export function readYtmQueueItems(): YtmQueueItem[] {
       title,
       artist,
       duration,
-      coverUrl: upgradeArtworkUrl(img?.src),
+      coverUrl,
       selected,
     });
   });
@@ -140,6 +189,240 @@ export function playYtmQueueItem(index: number): boolean {
   }
   target.click();
   return true;
+}
+
+export interface YtmCaptionTrack {
+  key: string;
+  languageCode: string;
+  label: string;
+  kind: string;
+  vssId: string;
+  isAuto: boolean;
+}
+
+export interface YtmCaptionState {
+  tracks: YtmCaptionTrack[];
+  activeKey: string | null;
+}
+
+interface RawYtmCaptionEntry {
+  languageCode?: string;
+  languageName?: string;
+  displayName?: string;
+  name?: { simpleText?: string; runs?: Array<{ text?: string }> };
+  kind?: string;
+  vssId?: string;
+  vss_id?: string;
+}
+
+interface YtmMoviePlayerElement extends HTMLElement {
+  getOption?: (module: string, option: string) => unknown;
+  setOption?: (module: string, option: string, value: unknown) => void;
+  loadModule?: (module: string) => void;
+  unloadModule?: (module: string) => void;
+  getPlayerResponse?: () => {
+    captions?: {
+      playerCaptionsTracklistRenderer?: {
+        captionTracks?: RawYtmCaptionEntry[];
+      };
+    };
+  };
+}
+
+function resolveRawCaptionLabel(entry: RawYtmCaptionEntry, fallbackCode: string): string {
+  if (typeof entry.displayName === "string" && entry.displayName.trim()) {
+    return entry.displayName.trim();
+  }
+  if (typeof entry.languageName === "string" && entry.languageName.trim()) {
+    return entry.languageName.trim();
+  }
+  if (typeof entry.name?.simpleText === "string" && entry.name.simpleText.trim()) {
+    return entry.name.simpleText.trim();
+  }
+  if (Array.isArray(entry.name?.runs)) {
+    const joined = entry.name.runs.map((r) => r.text ?? "").join("").trim();
+    if (joined) return joined;
+  }
+  return fallbackCode.toUpperCase();
+}
+
+function getMoviePlayer(): YtmMoviePlayerElement | null {
+  return document.querySelector<YtmMoviePlayerElement>(
+    "#movie_player, .html5-video-player",
+  );
+}
+
+/**
+ * Reads available artist/video subtitle tracks from YouTube Music's `#movie_player`
+ * (including tracks uploaded by the artist when captions module isn't loaded yet) and `<video>.textTracks`.
+ */
+export function readYtmCaptionTracks(): YtmCaptionState {
+  const byKey = new Map<string, YtmCaptionTrack>();
+  let activeKey: string | null = null;
+
+  try {
+    const player = getMoviePlayer();
+    const rawTracks: RawYtmCaptionEntry[] = [];
+
+    const fromOption = player?.getOption?.("captions", "tracklist");
+    if (Array.isArray(fromOption)) {
+      for (const item of fromOption) {
+        if (item && typeof item === "object") {
+          rawTracks.push(item as RawYtmCaptionEntry);
+        }
+      }
+    }
+
+    const fromResponse =
+      player?.getPlayerResponse?.()?.captions?.playerCaptionsTracklistRenderer
+        ?.captionTracks;
+    if (Array.isArray(fromResponse)) {
+      for (const item of fromResponse) {
+        if (item && typeof item === "object") {
+          rawTracks.push(item);
+        }
+      }
+    }
+
+    for (const raw of rawTracks) {
+      const code = (raw.languageCode ?? "").trim();
+      if (!code) continue;
+      const kind = (raw.kind ?? "").trim();
+      const isAuto = kind === "asr";
+      const vssId = (raw.vssId ?? raw.vss_id ?? (isAuto ? `a.${code}` : `.${code}`)).trim();
+      const key = `${code}::${kind || "manual"}`;
+      if (byKey.has(key)) continue;
+      const baseLabel = resolveRawCaptionLabel(raw, code);
+      byKey.set(key, {
+        key,
+        languageCode: code,
+        label: isAuto && !/auto/i.test(baseLabel) ? `${baseLabel} (Auto)` : baseLabel,
+        kind,
+        vssId,
+        isAuto,
+      });
+    }
+
+    const activeOpt = player?.getOption?.("captions", "track");
+    if (activeOpt && typeof activeOpt === "object") {
+      const activeRaw = activeOpt as RawYtmCaptionEntry;
+      const activeCode = (activeRaw.languageCode ?? "").trim();
+      if (activeCode) {
+        const activeKind = (activeRaw.kind ?? "").trim();
+        const candidateKey = `${activeCode}::${activeKind || "manual"}`;
+        if (byKey.has(candidateKey)) {
+          activeKey = candidateKey;
+        } else {
+          for (const t of byKey.values()) {
+            if (t.languageCode === activeCode) {
+              activeKey = t.key;
+              break;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore player access errors outside music.youtube.com
+  }
+
+  // Fallback / supplement from HTML5 <video>.textTracks if needed
+  try {
+    const video = document.querySelector<HTMLVideoElement>("video");
+    if (video?.textTracks) {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        const tt = video.textTracks[i];
+        if (!tt || (tt.kind !== "subtitles" && tt.kind !== "captions")) continue;
+        const code = (tt.language || "").trim();
+        if (!code) continue;
+        const key = `${code}::html5`;
+        const existingSameCode = Array.from(byKey.values()).find(
+          (t) => t.languageCode === code,
+        );
+        if (!existingSameCode) {
+          byKey.set(key, {
+            key,
+            languageCode: code,
+            label: tt.label?.trim() || code.toUpperCase(),
+            kind: "",
+            vssId: `.${code}`,
+            isAuto: false,
+          });
+        }
+        if (tt.mode === "showing" && !activeKey) {
+          activeKey = existingSameCode?.key ?? key;
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  // Sort manual artist subtitles first (prioritizing Khmer & English), then auto-generated
+  const rank = (t: YtmCaptionTrack): number => {
+    if (!t.isAuto && t.languageCode === "km") return 0;
+    if (!t.isAuto && t.languageCode === "en") return 1;
+    if (!t.isAuto) return 2;
+    return 3;
+  };
+  const tracks = Array.from(byKey.values()).sort(
+    (a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label),
+  );
+
+  return { tracks, activeKey };
+}
+
+/**
+ * Selects an artist subtitle/caption language on YouTube Music (`track`), or turns subtitles Off (`null`).
+ */
+export function setYtmCaptionTrack(track: YtmCaptionTrack | null): boolean {
+  let updated = false;
+  try {
+    const player = getMoviePlayer();
+    if (player) {
+      if (!track) {
+        player.setOption?.("captions", "track", {});
+        player.unloadModule?.("captions");
+        updated = true;
+      } else {
+        player.loadModule?.("captions");
+        const payload: Record<string, string> = {
+          languageCode: track.languageCode,
+        };
+        if (track.vssId) {
+          payload.vss_id = track.vssId;
+        }
+        player.setOption?.("captions", "track", payload);
+        window.setTimeout(() => {
+          try {
+            player.setOption?.("captions", "track", payload);
+          } catch {
+            // Ignore async re-sync failure
+          }
+        }, 65);
+        updated = true;
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  try {
+    const video = document.querySelector<HTMLVideoElement>("video");
+    if (video?.textTracks) {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        const tt = video.textTracks[i];
+        if (!tt || (tt.kind !== "subtitles" && tt.kind !== "captions")) continue;
+        tt.mode =
+          track && tt.language === track.languageCode ? "showing" : "disabled";
+        updated = true;
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  return updated;
 }
 
 /**
