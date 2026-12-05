@@ -27,16 +27,17 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import type {
-  AppConfig,
-  ArtworkStyleMode,
-  LyricLine,
-  LyricsDocument,
-  OverlayPanel,
-  PlaybackAction,
-  PlaybackSnapshot,
-  ThemePalette,
-  VisualizerStyleMode,
+import {
+  TRANSLATE_LANGUAGES,
+  type AppConfig,
+  type ArtworkStyleMode,
+  type LyricLine,
+  type LyricsDocument,
+  type OverlayPanel,
+  type PlaybackAction,
+  type PlaybackSnapshot,
+  type ThemePalette,
+  type VisualizerStyleMode,
 } from "../types/ipc";
 import {
   playYtmQueueItem,
@@ -78,21 +79,8 @@ const QUICK_ARTWORKS: Array<{ id: ArtworkStyleMode; label: string }> = [
   { id: "cinema_focus", label: "Cinema" },
 ];
 
-const QUICK_TRANSLATE_PRIMARY = [
-  { code: "km", label: "Khmer (ភាសាខ្មែរ)", badge: "ខ្មែរ" },
-  { code: "en", label: "English", badge: "EN" },
-] as const;
-
-const OTHER_TRANSLATE_LANGUAGES = [
-  { code: "vi", label: "Vietnamese (Tiếng Việt)" },
-  { code: "ja", label: "Japanese (日本語)" },
-  { code: "ko", label: "Korean (한국어)" },
-  { code: "zh-CN", label: "Chinese Simplified (简体中文)" },
-  { code: "th", label: "Thai (ภาษาไทย)" },
-  { code: "es", label: "Spanish (Español)" },
-  { code: "fr", label: "French (Français)" },
-  { code: "de", label: "German (Deutsch)" },
-] as const;
+const QUICK_TRANSLATE_PRIMARY = TRANSLATE_LANGUAGES.filter((l) => l.primary);
+const OTHER_TRANSLATE_LANGUAGES = TRANSLATE_LANGUAGES.filter((l) => !l.primary);
 
 function formatTime(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -1130,11 +1118,9 @@ export function LyricsOverlay({
               <Languages aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
               {config.lyrics.translation_enabled ? (
                 <span>
-                  {config.lyrics.target_language === "km"
-                    ? "ខ្មែរ"
-                    : config.lyrics.target_language === "en"
-                      ? "EN"
-                      : config.lyrics.target_language.toUpperCase()}
+                  {TRANSLATE_LANGUAGES.find(
+                    (l) => l.code === config.lyrics.target_language,
+                  )?.badge ?? config.lyrics.target_language.toUpperCase()}
                 </span>
               ) : isFull ? (
                 <span>Translate</span>

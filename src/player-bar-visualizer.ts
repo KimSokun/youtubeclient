@@ -1,29 +1,12 @@
 import type { AppearanceSettings, OverlayPanel, PlaybackSnapshot, ThemePalette } from "./types/ipc";
-import { sampleSpectrumBand } from "./components/MusicVisualizer";
+import {
+  hashSeed,
+  hexToRgb,
+  prefersReducedMotion,
+  sampleSpectrumBand,
+} from "./utils/visualizer-helpers";
 
 const PLAYER_VIS_ID = "pulse-ytm-playerbar-vis";
-
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace("#", "").trim();
-  if (clean.length === 6) {
-    const r = Number.parseInt(clean.slice(0, 2), 16);
-    const g = Number.parseInt(clean.slice(2, 4), 16);
-    const b = Number.parseInt(clean.slice(4, 6), 16);
-    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-      return [r, g, b];
-    }
-  }
-  return [244, 63, 94];
-}
-
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0) % 10000;
-}
 
 /**
  * Lightweight ambient 60 FPS visualizer ribbon sitting right along the top edge of YouTube Music's
@@ -282,11 +265,7 @@ export class PlayerBarVisualizer {
       }
     }
 
-    const reducedMotion = window.matchMedia?.(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-
-    if (!reducedMotion && ((playing && volGain > 0) || maxLevel > 0.015)) {
+    if (!prefersReducedMotion() && ((playing && volGain > 0) || maxLevel > 0.015)) {
       this.rafId = window.requestAnimationFrame(this.renderLoop);
     }
   };

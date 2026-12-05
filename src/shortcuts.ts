@@ -1,4 +1,4 @@
-import type { ShortcutSettings } from "./types/ipc";
+import type { PlaybackAction, ShortcutSettings } from "./types/ipc";
 
 export type InAppShortcutAction =
   | "app_play_pause"
@@ -113,7 +113,10 @@ export function isSafeGlobalAccelerator(accelerator: string): boolean {
       lower.startsWith("shift+") ||
       lower.startsWith("super+") ||
       lower.startsWith("cmd+") ||
-      lower.startsWith("meta+")
+      lower.startsWith("meta+") ||
+      lower.includes("+ctrl+") ||
+      lower.includes("+alt+") ||
+      lower.includes("+shift+")
     );
   }
   if (lower.startsWith("media") || lower.startsWith("audiovolume")) {
@@ -234,6 +237,35 @@ export function matchInAppShortcut(
 
 export function isRepeatableShortcut(action: InAppShortcutAction): boolean {
   return REPEATABLE_ACTIONS.has(action);
+}
+
+/**
+ * Maps pure playback shortcuts directly to Tauri IPC commands so `titlebar-entry.ts` and `main.tsx`
+ * stay in sync without duplicating command structures.
+ */
+export function playbackCommandForShortcut(
+  action: InAppShortcutAction,
+): PlaybackAction | null {
+  switch (action) {
+    case "app_play_pause":
+      return { action: "play_pause" };
+    case "app_next_track":
+      return { action: "next" };
+    case "app_previous_track":
+      return { action: "previous" };
+    case "app_seek_forward":
+      return { action: "seek_relative_ms", value: 5000 };
+    case "app_seek_backward":
+      return { action: "seek_relative_ms", value: -5000 };
+    case "app_volume_up":
+      return { action: "adjust_volume", value: 0.05 };
+    case "app_volume_down":
+      return { action: "adjust_volume", value: -0.05 };
+    case "app_toggle_mute":
+      return { action: "toggle_mute" };
+    default:
+      return null;
+  }
 }
 
 /**

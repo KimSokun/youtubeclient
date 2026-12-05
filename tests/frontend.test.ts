@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  formatAcceleratorLabel,
+  formatKeyEventToAccelerator,
+  isSafeGlobalAccelerator,
+  normalizeAccelerator,
+  playbackCommandForShortcut,
+} from "../src/shortcuts.ts";
+import {
+  hashSeed,
+  hexToRgb,
+  sampleSpectrumBand,
+} from "../src/utils/visualizer-helpers.ts";
+import { TRANSLATE_LANGUAGES } from "../src/types/ipc.ts";
+
+test("TRANSLATE_LANGUAGES starts with Khmer and English for quick picker", () => {
+  assert.ok(TRANSLATE_LANGUAGES.length >= 2);
+  assert.equal(TRANSLATE_LANGUAGES[0]?.code, "km");
+  assert.equal(TRANSLATE_LANGUAGES[0]?.primary, true);
+  assert.equal(TRANSLATE_LANGUAGES[1]?.code, "en");
+  assert.equal(TRANSLATE_LANGUAGES[1]?.primary, true);
+});
+
+test("normalizeAccelerator and formatAcceleratorLabel handle Space and arrows", () => {
+  assert.equal(normalizeAccelerator("Control + ArrowRight"), "ctrl+arrowright");
+  assert.equal(normalizeAccelerator("Spacebar"), "space");
+  assert.equal(formatAcceleratorLabel("Ctrl+ArrowRight"), "Ctrl + →");
+  assert.equal(formatAcceleratorLabel(""), "Unbound");
+});
+
+test("isSafeGlobalAccelerator matches Rust backend rules cleanly", () => {
+  assert.equal(isSafeGlobalAccelerator(""), false);
+  assert.equal(isSafeGlobalAccelerator("Space"), false);
+  assert.equal(isSafeGlobalAccelerator("M"), false);
+  assert.equal(isSafeGlobalAccelerator("Ctrl+Shift+L"), true);
+  assert.equal(isSafeGlobalAccelerator("MediaPlayPause"), true);
+  assert.equal(isSafeGlobalAccelerator("F9"), true);
+  assert.equal(isSafeGlobalAccelerator("Space+Ctrl+K"), true);
+});
+
+test("formatKeyEventToAccelerator handles Khmer zero-width space and physical key codes", () => {
+  const spaceEv = {
+    key: "\u200B",
+    code: "Space",
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  } as KeyboardEvent;
+  assert.equal(formatKeyEventToAccelerator(spaceEv), "Space");
+
+  const nextEv = {
+    key: "ArrowRight",
+    code: "ArrowRight",
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  } as KeyboardEvent;
+  assert.equal(formatKeyEventToAccelerator(nextEv), "Ctrl+ArrowRight");
+});
+
+test("playbackCommandForShortcut maps all playback actions consistently", () => {
+  assert.deepEqual(playbackCommandForShortcut("app_play_pause"), { action: "play_pause" });
+  assert.deepEqual(playbackCommandForShortcut("app_volume_up"), { action: "adjust_volume", value: 0.05 });
+  assert.deepEqual(playbackCommandForShortcut("app_volume_down"), { action: "adjust_volume", value: -0.05 });
+  assert.deepEqual(playbackCommandForShortcut("app_seek_forward"), { action: "seek_relative_ms", value: 5000 });
+  assert.equal(playbackCommandForShortcut("app_toggle_lyrics"), null);
+});
+
+test("visualizer helpers produce bounded RGB, deterministic seeds, and valid spectrum energy", () => {
+  assert.deepEqual(hexToRgb("#38bdf8"), [56, 189, 248]);
+  assert.deepEqual(hexToRgb("bad"), [244, 63, 94]);
+  assert.equal(hashSeed("track-a"), hashSeed("track-a"));
+  assert.notEqual(hashSeed("track-a"), hashSeed("track-b"));
+  for (let i = 0; i < 32; i++) {
+    const val = sampleSpectrumBand(i, 32, 12.5, hashSeed("demo"), 1);
+    assert.ok(val >= 0.03 && val <= 1, `band ${i} out of bounds: ${val}`);
+  }
+});

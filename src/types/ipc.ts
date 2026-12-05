@@ -228,3 +228,26 @@ export const DEFAULT_PALETTE: ThemePalette = {
   accent_color: "#f43f5e",
   accent_glow: "rgba(244, 63, 94, 0.34)",
 };
+
+export interface LanguageOption {
+  code: string;
+  label: string;
+  badge: string;
+  primary?: boolean;
+}
+
+/**
+ * Shared target translation languages reused identically across Lyrics quick picker and Settings.
+ */
+export const TRANSLATE_LANGUAGES: readonly LanguageOption[] = [
+  { code: "km", label: "Khmer (ភាសាខ្មែរ)", badge: "ខ្មែរ", primary: true },
+  { code: "en", label: "English", badge: "EN", primary: true },
+  { code: "vi", label: "Vietnamese (Tiếng Việt)", badge: "VI" },
+  { code: "ja", label: "Japanese (日本語)", badge: "JA" },
+  { code: "ko", label: "Korean (한국어)", badge: "KO" },
+  { code: "zh-CN", label: "Chinese Simplified (简体中文)", badge: "ZH" },
+  { code: "th", label: "Thai (ภาษาไทย)", badge: "TH" },
+  { code: "es", label: "Spanish (Español)", badge: "ES" },
+  { code: "fr", label: "French (Français)", badge: "FR" },
+  { code: "de", label: "German (Deutsch)", badge: "DE" },
+];

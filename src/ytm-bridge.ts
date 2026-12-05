@@ -372,10 +372,17 @@ export function readYtmCaptionTracks(): YtmCaptionState {
   return { tracks, activeKey };
 }
 
+let captionResyncTimer: number | null = null;
+
 /**
  * Selects an artist subtitle/caption language on YouTube Music (`track`), or turns subtitles Off (`null`).
  */
 export function setYtmCaptionTrack(track: YtmCaptionTrack | null): boolean {
+  if (captionResyncTimer !== null) {
+    window.clearTimeout(captionResyncTimer);
+    captionResyncTimer = null;
+  }
+
   let updated = false;
   try {
     const player = getMoviePlayer();
@@ -393,7 +400,8 @@ export function setYtmCaptionTrack(track: YtmCaptionTrack | null): boolean {
           payload.vss_id = track.vssId;
         }
         player.setOption?.("captions", "track", payload);
-        window.setTimeout(() => {
+        captionResyncTimer = window.setTimeout(() => {
+          captionResyncTimer = null;
           try {
             player.setOption?.("captions", "track", payload);
           } catch {

@@ -1,11 +1,12 @@
 {
   "name": "k2youtube-music",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.2.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && vite build --config vite.overlay.config.ts",
+    "test": "node tests/run-tests.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

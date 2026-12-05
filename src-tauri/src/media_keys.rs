@@ -148,7 +148,11 @@ fn handle_smtc_event(app: &AppHandle, event: MediaControlEvent) {
 
 #[derive(Default)]
 struct LastSmtcState {
-    meta_sig: String,
+    title: String,
+    artist: String,
+    album: String,
+    cover_url: Option<String>,
+    duration_ms: u64,
     playing_code: u8, // 0 = stopped, 1 = paused, 2 = playing
     position_ms: u64,
     synced_at: Option<Instant>,
@@ -156,22 +160,21 @@ struct LastSmtcState {
 
 static LAST_SMTC_STATE: OnceLock<Mutex<LastSmtcState>> = OnceLock::new();
 
+fn smtc_metadata_matches(prev: &LastSmtcState, snap: &PlaybackSnapshot) -> bool {
+    prev.title == snap.title
+        && prev.artist == snap.artist
+        && prev.album == snap.album
+        && prev.cover_url == snap.cover_url
+        && prev.duration_ms == snap.duration_ms
+}
+
 /// Updates Windows SMTC now-playing metadata and timeline state from a playback snapshot.
-/// Deduplicates WinRT COM calls so `set_metadata` only fires on actual track changes and
-/// `set_playback` only fires on state changes, seeks (> 2.5s drift), or every 5 seconds.
+/// Deduplicates WinRT COM calls without allocating strings on routine progress ticks.
 pub fn sync_smtc_snapshot(app: &AppHandle, snapshot: &PlaybackSnapshot) -> AppResult<()> {
     let Some(state) = app.try_state::<AppState>() else {
         return Ok(());
     };
 
-    let meta_sig = format!(
-        "{}|{}|{}|{}|{}",
-        snapshot.title,
-        snapshot.artist,
-        snapshot.album,
-        snapshot.cover_url.as_deref().unwrap_or(""),
-        snapshot.duration_ms
-    );
     let playing_code: u8 = if snapshot.title.is_empty() && !snapshot.is_playing {
         0
     } else if snapshot.is_playing {
@@ -186,7 +189,7 @@ pub fn sync_smtc_snapshot(app: &AppHandle, snapshot: &PlaybackSnapshot) -> AppRe
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        let meta_changed = guard.meta_sig != meta_sig;
+        let meta_changed = !smtc_metadata_matches(&guard, snapshot);
         let state_changed = guard.playing_code != playing_code;
 
         let now = Instant::now();
@@ -205,7 +208,11 @@ pub fn sync_smtc_snapshot(app: &AppHandle, snapshot: &PlaybackSnapshot) -> AppRe
         let update_playback = meta_changed || state_changed || seek_drift || periodic_sync;
 
         if meta_changed {
-            guard.meta_sig = meta_sig;
+            guard.title.clone_from(&snapshot.title);
+            guard.artist.clone_from(&snapshot.artist);
+            guard.album.clone_from(&snapshot.album);
+            guard.cover_url.clone_from(&snapshot.cover_url);
+            guard.duration_ms = snapshot.duration_ms;
         }
         if update_playback {
             guard.playing_code = playing_code;

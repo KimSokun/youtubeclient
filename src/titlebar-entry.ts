@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { isRepeatableShortcut, matchInAppShortcut } from "./shortcuts";
+import {
+  isRepeatableShortcut,
+  matchInAppShortcut,
+  playbackCommandForShortcut,
+} from "./shortcuts";
 import {
   TITLEBAR_CSS,
   createNativeTitlebar,
@@ -114,65 +118,26 @@ window.addEventListener(
       return;
     }
 
-    switch (action) {
-      case "app_play_pause":
-        void invoke("control_playback", {
-          command: { action: "play_pause" },
-        }).catch(() => {});
-        break;
-      case "app_next_track":
-        void invoke("control_playback", {
-          command: { action: "next" },
-        }).catch(() => {});
-        break;
-      case "app_previous_track":
-        void invoke("control_playback", {
-          command: { action: "previous" },
-        }).catch(() => {});
-        break;
-      case "app_seek_forward":
-        void invoke("control_playback", {
-          command: { action: "seek_relative_ms", value: 5000 },
-        }).catch(() => {});
-        break;
-      case "app_seek_backward":
-        void invoke("control_playback", {
-          command: { action: "seek_relative_ms", value: -5000 },
-        }).catch(() => {});
-        break;
-      case "app_volume_up":
-        void invoke("control_playback", {
-          command: { action: "adjust_volume", value: 0.05 },
-        }).catch(() => {});
-        break;
-      case "app_volume_down":
-        void invoke("control_playback", {
-          command: { action: "adjust_volume", value: -0.05 },
-        }).catch(() => {});
-        break;
-      case "app_toggle_mute":
-        void invoke("control_playback", {
-          command: { action: "toggle_mute" },
-        }).catch(() => {});
-        break;
-      case "app_toggle_lyrics": {
-        const next: OverlayPanel =
-          activePanel === "lyrics_full" || activePanel === "lyrics_split"
-            ? "none"
-            : "lyrics_full";
-        activePanel = next;
-        titlebar.setActivePanel(next);
-        void invoke("set_overlay_panel", { panel: next }).catch(() => {});
-        break;
-      }
-      case "app_open_settings": {
-        const next: OverlayPanel =
-          activePanel === "settings" ? "none" : "settings";
-        activePanel = next;
-        titlebar.setActivePanel(next);
-        void invoke("set_overlay_panel", { panel: next }).catch(() => {});
-        break;
-      }
+    const playbackCmd = playbackCommandForShortcut(action);
+    if (playbackCmd) {
+      void invoke("control_playback", { command: playbackCmd }).catch(() => {});
+      return;
+    }
+
+    if (action === "app_toggle_lyrics") {
+      const next: OverlayPanel =
+        activePanel === "lyrics_full" || activePanel === "lyrics_split"
+          ? "none"
+          : "lyrics_full";
+      activePanel = next;
+      titlebar.setActivePanel(next);
+      void invoke("set_overlay_panel", { panel: next }).catch(() => {});
+    } else if (action === "app_open_settings") {
+      const next: OverlayPanel =
+        activePanel === "settings" ? "none" : "settings";
+      activePanel = next;
+      titlebar.setActivePanel(next);
+      void invoke("set_overlay_panel", { panel: next }).catch(() => {});
     }
   },
   true,

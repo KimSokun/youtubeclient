@@ -135,8 +135,13 @@ impl TranslationService {
             return Ok(lines);
         }
 
-        // Tier 3: Bounded parallel batch translation (3-4x faster for full songs)
-        let chunks: Vec<Vec<String>> = source_lines
+        // Tier 3: Deduplicate repeated chorus lines and skip blank separators (faster + immune to newline shifts)
+        let (unique_lines, line_mapping) = prepare_unique_non_empty_lines(source_lines);
+        if unique_lines.is_empty() {
+            return Ok(vec![String::new(); source_lines.len()]);
+        }
+
+        let chunks: Vec<Vec<String>> = unique_lines
             .chunks(BATCH_SIZE)
             .map(|c| c.to_vec())
             .collect();
@@ -178,19 +183,18 @@ impl TranslationService {
             }
         }
 
-        let mut translated = Vec::with_capacity(source_lines.len());
+        let mut unique_translated = Vec::with_capacity(unique_lines.len());
         let mut all_failed = true;
         for (idx, slot) in ordered.into_iter().enumerate() {
             let start = idx * BATCH_SIZE;
-            let end = (start + BATCH_SIZE).min(source_lines.len());
+            let end = (start + BATCH_SIZE).min(unique_lines.len());
             match slot {
                 Some(batch) => {
                     all_failed = false;
-                    translated.extend(batch);
+                    unique_translated.extend(batch);
                 }
                 None => {
-                    // Graceful fallback to original lines for any failed chunk
-                    translated.extend_from_slice(&source_lines[start..end]);
+                    unique_translated.extend_from_slice(&unique_lines[start..end]);
                 }
             }
         }
@@ -200,6 +204,8 @@ impl TranslationService {
                 "Translation service temporarily unavailable".to_string(),
             ));
         }
+
+        let translated = restore_translated_lines(&unique_lines, &unique_translated, &line_mapping);
 
         // Only persist complete clean translations to cache (never cache partial fallbacks)
         if !any_failed {
@@ -277,6 +283,54 @@ async fn translate_batch(
     Ok(split)
 }
 
+/// Deduplicates non-empty lyric lines so repeated choruses translate once without newline drift.
+fn prepare_unique_non_empty_lines(source: &[String]) -> (Vec<String>, Vec<Option<usize>>) {
+    let mut unique: Vec<String> = Vec::new();
+    let mut index_by_text: HashMap<String, usize> = HashMap::new();
+    let mut mapping: Vec<Option<usize>> = Vec::with_capacity(source.len());
+
+    for raw in source {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            mapping.push(None);
+            continue;
+        }
+        let normalized = trimmed.replace('\n', " ");
+        if let Some(&existing_idx) = index_by_text.get(&normalized) {
+            mapping.push(Some(existing_idx));
+        } else {
+            let idx = unique.len();
+            index_by_text.insert(normalized.clone(), idx);
+            unique.push(normalized);
+            mapping.push(Some(idx));
+        }
+    }
+
+    (unique, mapping)
+}
+
+fn restore_translated_lines(
+    unique_source: &[String],
+    unique_translated: &[String],
+    mapping: &[Option<usize>],
+) -> Vec<String> {
+    mapping
+        .iter()
+        .map(|slot| match *slot {
+            Some(idx) => {
+                let candidate = unique_translated
+                    .get(idx)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty());
+                candidate
+                    .map(str::to_string)
+                    .unwrap_or_else(|| unique_source.get(idx).cloned().unwrap_or_default())
+            }
+            None => String::new(),
+        })
+        .collect()
+}
+
 fn extract_translated_text(payload: &serde_json::Value) -> String {
     let mut out = String::new();
     if let Some(sentences) = payload.get(0).and_then(|v| v.as_array()) {
@@ -318,5 +372,41 @@ mod tests {
         let extracted = extract_translated_text(&json);
         let lines: Vec<&str> = extracted.split('\n').collect();
         assert_eq!(lines, vec!["សួស្តី", "ពិភពលោក"]);
+    }
+
+    #[test]
+    fn deduplicates_chorus_and_preserves_blank_lines() {
+        let source = vec![
+            "Hello world".to_string(),
+            "   ".to_string(),
+            "La la la".to_string(),
+            "Hello world".to_string(),
+            "".to_string(),
+            "La la la".to_string(),
+        ];
+        let (unique, mapping) = prepare_unique_non_empty_lines(&source);
+        assert_eq!(unique, vec!["Hello world", "La la la"]);
+
+        let translated_unique = vec!["សួស្តីពិភពលោក".to_string(), "".to_string()];
+        let restored = restore_translated_lines(&unique, &translated_unique, &mapping);
+        assert_eq!(
+            restored,
+            vec![
+                "សួស្តីពិភពលោក",
+                "",
+                "La la la",
+                "សួស្តីពិភពលោក",
+                "",
+                "La la la"
+            ]
+        );
+    }
+
+    #[test]
+    fn sanitize_lang_code_blocks_invalid_inputs() {
+        assert_eq!(sanitize_lang_code("km"), "km");
+        assert_eq!(sanitize_lang_code("zh-CN"), "zh-CN");
+        assert_eq!(sanitize_lang_code("km&foo=bar"), "en");
+        assert_eq!(sanitize_lang_code("   "), "en");
     }
 }

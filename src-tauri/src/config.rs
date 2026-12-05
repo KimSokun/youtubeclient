@@ -340,13 +340,24 @@ impl ConfigStore {
     /// Loads configuration from disk, writing defaults when missing and backing up corrupt JSON
     /// files before recovering cleanly so user data is never silently lost.
     pub fn load_or_default(&self) -> AppResult<AppConfig> {
-        if !self.path.exists() {
+        let raw_opt = {
+            let _guard = self
+                .io_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if self.path.exists() {
+                Some(fs::read_to_string(&self.path)?)
+            } else {
+                None
+            }
+        };
+
+        let Some(raw) = raw_opt else {
             let defaults = AppConfig::default();
             self.save(&defaults)?;
             return Ok(defaults);
-        }
+        };
 
-        let raw = fs::read_to_string(&self.path)?;
         match serde_json::from_str::<AppConfig>(&raw) {
             Ok(config) => Ok(config.sanitized()),
             Err(err) => {

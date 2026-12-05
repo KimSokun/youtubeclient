@@ -8,6 +8,7 @@ import { PlayerBarVisualizer } from "./player-bar-visualizer";
 import {
   isRepeatableShortcut,
   matchInAppShortcut,
+  playbackCommandForShortcut,
   showShortcutHud,
 } from "./shortcuts";
 import { ThemeEngine } from "./theme-engine";
@@ -337,128 +338,89 @@ function bootstrapYtmLayer(): void {
       return;
     }
 
-    const video = document.querySelector<HTMLVideoElement>("video");
+    if (action === "app_toggle_lyrics") {
+      const next: OverlayPanel =
+        activePanel === "lyrics_full" || activePanel === "lyrics_split"
+          ? "none"
+          : "lyrics_full";
+      handlePanelChange(next);
+      return;
+    }
+    if (action === "app_open_settings") {
+      const next: OverlayPanel =
+        activePanel === "settings" ? "none" : "settings";
+      handlePanelChange(next);
+      return;
+    }
 
-    switch (action) {
-      case "app_play_pause": {
-        const wasPlaying = video
-          ? !video.paused && !video.ended
-          : currentPlayback.is_playing;
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "play_pause" },
-          }).catch(() => {});
-        } else if (video) {
-          if (video.paused) void video.play();
-          else video.pause();
+    const playbackCmd = playbackCommandForShortcut(action);
+    if (!playbackCmd) return;
+
+    const video = document.querySelector<HTMLVideoElement>("video");
+    const hudText = (() => {
+      switch (action) {
+        case "app_play_pause": {
+          const wasPlaying = video
+            ? !video.paused && !video.ended
+            : currentPlayback.is_playing;
+          return wasPlaying ? "⏸ Paused" : "▶ Playing";
         }
-        showShortcutHud(wasPlaying ? "⏸ Paused" : "▶ Playing");
-        break;
-      }
-      case "app_next_track":
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "next" },
-          }).catch(() => {});
-        }
-        showShortcutHud("⏭ Next Track");
-        break;
-      case "app_previous_track":
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "previous" },
-          }).catch(() => {});
-        }
-        showShortcutHud("⏮ Previous Track");
-        break;
-      case "app_seek_forward":
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "seek_relative_ms", value: 5000 },
-          }).catch(() => {});
-        } else if (video && Number.isFinite(video.duration)) {
-          video.currentTime = Math.min(video.duration, video.currentTime + 5);
-        }
-        showShortcutHud("⏩ +5s");
-        break;
-      case "app_seek_backward":
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "seek_relative_ms", value: -5000 },
-          }).catch(() => {});
-        } else if (video) {
-          video.currentTime = Math.max(0, video.currentTime - 5);
-        }
-        showShortcutHud("⏪ -5s");
-        break;
-      case "app_volume_up": {
-        const base = video
-          ? video.muted
-            ? 0
-            : video.volume
-          : currentPlayback.volume;
-        const nextVol = Math.min(1, Math.round((base + 0.05) * 100) / 100);
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "set_volume", value: nextVol },
-          }).catch(() => {});
-        } else if (video) {
-          video.muted = false;
-          video.volume = nextVol;
-        }
-        showShortcutHud(`🔊 Volume ${Math.round(nextVol * 100)}%`);
-        break;
-      }
-      case "app_volume_down": {
-        const base = video
-          ? video.muted
-            ? 0
-            : video.volume
-          : currentPlayback.volume;
-        const nextVol = Math.max(0, Math.round((base - 0.05) * 100) / 100);
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "set_volume", value: nextVol },
-          }).catch(() => {});
-        } else if (video) {
-          video.muted = nextVol <= 0.001;
-          video.volume = nextVol;
-        }
-        showShortcutHud(
-          nextVol <= 0.001
+        case "app_next_track":
+          return "⏭ Next Track";
+        case "app_previous_track":
+          return "⏮ Previous Track";
+        case "app_seek_forward":
+          return "⏩ +5s";
+        case "app_seek_backward":
+          return "⏪ -5s";
+        case "app_volume_up":
+        case "app_volume_down": {
+          const delta = action === "app_volume_up" ? 0.05 : -0.05;
+          const base = video
+            ? video.muted
+              ? 0
+              : video.volume
+            : currentPlayback.volume;
+          const nextVol = Math.max(
+            0,
+            Math.min(1, Math.round((base + delta) * 100) / 100),
+          );
+          if (!hasTauriIpc() && video) {
+            video.muted = nextVol <= 0.001;
+            video.volume = nextVol;
+          }
+          return nextVol <= 0.001
             ? "🔇 Muted"
-            : `🔉 Volume ${Math.round(nextVol * 100)}%`,
-        );
-        break;
-      }
-      case "app_toggle_mute": {
-        const willMute = video
-          ? !video.muted && video.volume > 0
-          : currentPlayback.volume > 0;
-        if (hasTauriIpc()) {
-          void invoke("control_playback", {
-            command: { action: "toggle_mute" },
-          }).catch(() => {});
-        } else if (video) {
-          video.muted = !video.muted;
+            : `${delta > 0 ? "🔊" : "🔉"} Volume ${Math.round(nextVol * 100)}%`;
         }
-        showShortcutHud(willMute ? "🔇 Muted" : "🔊 Unmuted");
-        break;
+        case "app_toggle_mute": {
+          const willMute = video
+            ? !video.muted && video.volume > 0
+            : currentPlayback.volume > 0;
+          return willMute ? "🔇 Muted" : "🔊 Unmuted";
+        }
+        default:
+          return "";
       }
-      case "app_toggle_lyrics": {
-        const next: OverlayPanel =
-          activePanel === "lyrics_full" || activePanel === "lyrics_split"
-            ? "none"
-            : "lyrics_full";
-        handlePanelChange(next);
-        break;
+    })();
+
+    if (hasTauriIpc()) {
+      void invoke("control_playback", { command: playbackCmd }).catch(() => {});
+    } else if (video) {
+      if (playbackCmd.action === "play_pause") {
+        if (video.paused) void video.play();
+        else video.pause();
+      } else if (playbackCmd.action === "seek_relative_ms" && Number.isFinite(video.duration)) {
+        video.currentTime = Math.max(
+          0,
+          Math.min(video.duration, video.currentTime + playbackCmd.value / 1000),
+        );
+      } else if (playbackCmd.action === "toggle_mute") {
+        video.muted = !video.muted;
       }
-      case "app_open_settings": {
-        const next: OverlayPanel =
-          activePanel === "settings" ? "none" : "settings";
-        handlePanelChange(next);
-        break;
-      }
+    }
+    if (hudText) {
+      showShortcutHud(hudText);
     }
   };
 

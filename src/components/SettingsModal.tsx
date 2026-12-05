@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_CONFIG,
+  TRANSLATE_LANGUAGES,
   type AccountInfo,
   type AppConfig,
   type ArtworkStyleMode,
@@ -58,19 +59,6 @@ interface SettingsModalProps {
   onOpenDevices: () => void;
   onClose: () => void;
 }
-
-const LANGUAGES = [
-  { code: "km", label: "Khmer (ភាសាខ្មែរ)" },
-  { code: "en", label: "English" },
-  { code: "vi", label: "Vietnamese (Tiếng Việt)" },
-  { code: "ja", label: "Japanese (日本語)" },
-  { code: "ko", label: "Korean (한국어)" },
-  { code: "zh-CN", label: "Chinese Simplified (简体中文)" },
-  { code: "th", label: "Thai (ภาษาไทย)" },
-  { code: "es", label: "Spanish (Español)" },
-  { code: "fr", label: "French (Français)" },
-  { code: "de", label: "German (Deutsch)" },
-];
 
 const THEME_CARDS: Array<{
   id: ThemeMode;
@@ -439,6 +427,15 @@ export function SettingsModal({
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cssSavedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (cssSavedTimerRef.current !== null) {
+        window.clearTimeout(cssSavedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setCssDraft(config.appearance.custom_css);
@@ -724,6 +721,25 @@ export function SettingsModal({
           <nav
             role="tablist"
             aria-label="Settings sections"
+            onKeyDown={(e) => {
+              const list = visibleTabs.length > 0 ? visibleTabs : tabs;
+              if (list.length === 0) return;
+              const idx = list.findIndex((t) => t.id === activeTab);
+              let nextIdx = -1;
+              if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+                nextIdx = (idx + 1) % list.length;
+              } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+                nextIdx = (idx - 1 + list.length) % list.length;
+              }
+              const nextTab = list[nextIdx];
+              if (nextIdx >= 0 && nextTab) {
+                e.preventDefault();
+                setActiveTab(nextTab.id);
+                dialogRef.current
+                  ?.querySelector<HTMLButtonElement>(`#k2-tab-${nextTab.id}`)
+                  ?.focus();
+              }
+            }}
             className="flex md:flex-col gap-1 overflow-x-auto md:overflow-x-visible md:flex-1 md:overflow-y-auto pulse-settings-scroll pb-1 md:pb-0"
           >
             {(visibleTabs.length > 0 ? visibleTabs : tabs).map((tab) => {
@@ -755,7 +771,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/90">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-zinc-300">
-                v0.2.5
+                v0.2.6
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-zinc-300">
@@ -1513,7 +1529,13 @@ export function SettingsModal({
                           },
                         });
                         setCssSaved(true);
-                        window.setTimeout(() => setCssSaved(false), 1800);
+                        if (cssSavedTimerRef.current !== null) {
+                          window.clearTimeout(cssSavedTimerRef.current);
+                        }
+                        cssSavedTimerRef.current = window.setTimeout(() => {
+                          cssSavedTimerRef.current = null;
+                          setCssSaved(false);
+                        }, 1800);
                       }}
                       className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer active:scale-[0.97]"
                     >
@@ -1672,7 +1694,7 @@ export function SettingsModal({
                     }
                     className="rounded-lg border border-white/18 bg-zinc-900 px-3 py-2 text-sm text-white focus:border-white/50 focus:outline-none cursor-pointer"
                   >
-                    {LANGUAGES.map((lang) => (
+                    {TRANSLATE_LANGUAGES.map((lang) => (
                       <option key={lang.code} value={lang.code}>
                         {lang.label}
                       </option>
@@ -1845,7 +1867,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/14 px-2 py-0.5 text-[11px] font-medium text-white/90">
-                        v0.2.5
+                        v0.2.6
                       </span>
                     </div>
                     <p className="text-xs text-zinc-300 mt-1">

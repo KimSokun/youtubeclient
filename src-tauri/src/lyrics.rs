@@ -177,7 +177,7 @@ async fn fetch_lrclib_exact_with_retry(
     for attempt in 0..2u8 {
         let resp = client
             .get("https://lrclib.net/api/get")
-            .header("User-Agent", "K2YouTubeMusic/0.2.5 (https://music.youtube.com)")
+            .header("User-Agent", "K2YouTubeMusic/0.2.6 (https://music.youtube.com)")
             .query(params)
             .timeout(Duration::from_secs(7))
             .send()
@@ -207,7 +207,7 @@ async fn search_lrclib(
     for attempt in 0..2u8 {
         let resp = client
             .get("https://lrclib.net/api/search")
-            .header("User-Agent", "K2YouTubeMusic/0.2.5 (https://music.youtube.com)")
+            .header("User-Agent", "K2YouTubeMusic/0.2.6 (https://music.youtube.com)")
             .query(&[("q", q)])
             .timeout(Duration::from_secs(7))
             .send()
