@@ -13,6 +13,7 @@ import {
   sampleSpectrumBand,
 } from "../src/utils/visualizer-helpers.ts";
 import { TRANSLATE_LANGUAGES } from "../src/types/ipc.ts";
+import { buildTrackIdentity, didTrackIdentityChange } from "../src/ytm-bridge.ts";
 
 test("TRANSLATE_LANGUAGES starts with Khmer and English for quick picker", () => {
   assert.ok(TRANSLATE_LANGUAGES.length >= 2);
@@ -78,4 +79,16 @@ test("visualizer helpers produce bounded RGB, deterministic seeds, and valid spe
     const val = sampleSpectrumBand(i, 32, 12.5, hashSeed("demo"), 1);
     assert.ok(val >= 0.03 && val <= 1, `band ${i} out of bounds: ${val}`);
   }
+});
+
+test("track identity detection triggers fresh reset only on real song changes", () => {
+  const trackA = buildTrackIdentity("  Replay ", "Iyaz ");
+  const trackSameDiffCase = buildTrackIdentity("replay", "IYAZ");
+  const trackB = buildTrackIdentity("Crush", "David Archuleta");
+
+  assert.equal(trackA, "replay::iyaz");
+  assert.equal(didTrackIdentityChange("", trackA), false);
+  assert.equal(didTrackIdentityChange(trackA, trackSameDiffCase), false);
+  assert.equal(didTrackIdentityChange(trackA, ""), false);
+  assert.equal(didTrackIdentityChange(trackA, trackB), true);
 });

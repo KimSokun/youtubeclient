@@ -507,6 +507,19 @@ export async function applyAudioOutputDevice(deviceId: string): Promise<boolean>
   return applied;
 }
 
+export function buildTrackIdentity(title: string, artist: string): string {
+  const t = title.trim().toLowerCase();
+  if (!t) return "";
+  return `${t}::${artist.trim().toLowerCase()}`;
+}
+
+export function didTrackIdentityChange(
+  prevIdentity: string,
+  nextIdentity: string,
+): boolean {
+  return Boolean(prevIdentity && nextIdentity && prevIdentity !== nextIdentity);
+}
+
 /**
  * Automatically confirms YouTube Music's "Video paused. Continue watching?" idle dialog
  * so background/system-tray music playback never drops or pauses by itself.
@@ -540,6 +553,12 @@ export class YtmPlaybackBridge {
   };
   private lastSentAt = 0;
   private lastTrackSignature = "";
+  private lastTrackIdentity = "";
+  private pendingTrackResetUntil = 0;
+  private awaitingResetSeek = false;
+  private preSwitchVideoSrc = "";
+  private preSwitchDuration = 0;
+  private switchDetectedAt = 0;
   private lastPlaying = false;
   private lastVolume = 1;
   private lastPromptCheckAt = 0;
@@ -656,6 +675,9 @@ export class YtmPlaybackBridge {
         this.attachVideoIfPresent();
       }
     }
+    if (this.awaitingResetSeek && performance.now() < this.pendingTrackResetUntil) {
+      return 0;
+    }
     if (video && Number.isFinite(video.currentTime)) {
       return Math.max(0, Math.round(video.currentTime * 1000));
     }
@@ -693,7 +715,51 @@ export class YtmPlaybackBridge {
     }, 240);
   };
 
-  private handleVideoEvent = (): void => {
+  private maybeRewindSwitchedTrack(
+    video: HTMLVideoElement,
+    now: number,
+    evtType = "",
+  ): void {
+    if (!this.awaitingResetSeek) return;
+    if (now >= this.pendingTrackResetUntil) {
+      this.awaitingResetSeek = false;
+      return;
+    }
+
+    const srcChanged = video.currentSrc !== this.preSwitchVideoSrc;
+    const durChanged =
+      Number.isFinite(video.duration) &&
+      Math.abs(video.duration - this.preSwitchDuration) > 0.5;
+    const settled =
+      evtType === "loadedmetadata" ||
+      evtType === "durationchange" ||
+      srcChanged ||
+      durChanged ||
+      now - this.switchDetectedAt >= 450;
+
+    if (!settled) return;
+
+    if (video.currentTime <= 1.5) {
+      this.awaitingResetSeek = false;
+    } else if (video.readyState >= 1) {
+      // Clear YouTube Music cached mid-song resume position so Next Track starts from 0:00
+      try {
+        video.currentTime = 0;
+      } catch {
+        // Ignore unseekable stream state
+      }
+      this.awaitingResetSeek = false;
+    }
+  }
+
+  private handleVideoEvent = (event?: Event): void => {
+    if (this.attachedVideo) {
+      this.maybeRewindSwitchedTrack(
+        this.attachedVideo,
+        performance.now(),
+        event?.type ?? "",
+      );
+    }
     this.pollAndReport(true);
   };
 
@@ -737,10 +803,31 @@ export class YtmPlaybackBridge {
     const meta = readDomMetadata();
     const video = this.attachedVideo ?? document.querySelector("video");
     const isPlaying = video ? !video.paused && !video.ended : false;
+    const now = performance.now();
+    const nextIdentity = buildTrackIdentity(meta.title, meta.artist);
+
+    if (didTrackIdentityChange(this.lastTrackIdentity, nextIdentity)) {
+      this.pendingTrackResetUntil = now + 2200;
+      this.awaitingResetSeek = true;
+      this.switchDetectedAt = now;
+      this.preSwitchVideoSrc = video?.currentSrc ?? "";
+      this.preSwitchDuration =
+        video && Number.isFinite(video.duration) ? video.duration : 0;
+    }
+    if (nextIdentity) {
+      this.lastTrackIdentity = nextIdentity;
+    }
+
+    if (video) {
+      this.maybeRewindSwitchedTrack(video, now);
+    }
+
     const positionMs =
-      video && Number.isFinite(video.currentTime)
-        ? Math.max(0, Math.round(video.currentTime * 1000))
-        : 0;
+      this.awaitingResetSeek && now < this.pendingTrackResetUntil
+        ? 0
+        : video && Number.isFinite(video.currentTime)
+          ? Math.max(0, Math.round(video.currentTime * 1000))
+          : 0;
     const durationMs =
       video && Number.isFinite(video.duration)
         ? Math.max(0, Math.round(video.duration * 1000))
@@ -759,7 +846,6 @@ export class YtmPlaybackBridge {
     };
 
     const sig = `${snapshot.title}|${snapshot.artist}|${snapshot.album}|${snapshot.cover_url ?? ""}|${snapshot.duration_ms}`;
-    const now = performance.now();
     const trackChanged = sig !== this.lastTrackSignature;
     const playStateChanged = isPlaying !== this.lastPlaying;
     const volumeChanged = Math.abs(volume - this.lastVolume) >= 0.02;

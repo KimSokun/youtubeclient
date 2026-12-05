@@ -460,6 +460,7 @@ export function LyricsOverlay({
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const userScrollingUntilRef = useRef(0);
   const lastActiveIdxRef = useRef(-1);
+  const preSwitchNativeLyricsRef = useRef("");
 
   durationRef.current = playback.duration_ms;
 
@@ -608,7 +609,12 @@ export function LyricsOverlay({
           }
 
           const nativeLines = readYtmNativeLyrics();
-          if (nativeLines && nativeLines.length > 0) {
+          const nativeSig = nativeLines ? nativeLines.join("\n") : "";
+          if (
+            nativeLines &&
+            nativeLines.length > 0 &&
+            nativeSig !== preSwitchNativeLyricsRef.current
+          ) {
             setLyrics({
               track_key: `${title.trim().toLowerCase()}::${artist.trim().toLowerCase()}`,
               provider: "ytm-native",
@@ -636,17 +642,29 @@ export function LyricsOverlay({
     [],
   );
 
-  // Fetch synced lyrics whenever track identity changes
+  // Reset old lyrics, scroll position, and clock immediately whenever track changes so Next Track starts from top / 0:00
   useEffect(() => {
+    fetchSeqRef.current += 1;
+    translateSeqRef.current += 1;
+    preSwitchNativeLyricsRef.current = readYtmNativeLyrics()?.join("\n") ?? "";
+    lineRefs.current = [];
+    lastActiveIdxRef.current = -1;
+    userScrollingUntilRef.current = 0;
+
     setOffsetMs(0);
+    setLiveMs(0);
+    setLyrics(null);
+    setTranslations(null);
+    setTranslating(false);
+    setTranslateError(null);
+    setErrorMsg(null);
     setCustomTitle(playback.title);
     setCustomArtist(playback.artist);
     setSearchOpen(false);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "auto" });
 
     if (!playback.title.trim()) {
-      setLyrics(null);
       setLoading(false);
-      setErrorMsg(null);
       return;
     }
 
@@ -768,12 +786,16 @@ export function LyricsOverlay({
     scrollActiveLineIntoView(activeIndex, !isInitialJump);
   }, [activeIndex, rightTab, scrollActiveLineIntoView]);
 
-  // Only perform an instant scroll recenter on layout/tab/track switches (never on every line advance!)
+  // Always snap to top (or active line if mid-song) on layout/tab/track switches
   useEffect(() => {
     const idx = activeIndexRef.current;
-    if (rightTab === "lyrics" && idx >= 0) {
+    if (rightTab === "lyrics") {
       const frame = window.requestAnimationFrame(() => {
-        scrollActiveLineIntoView(idx, false);
+        if (idx >= 0) {
+          scrollActiveLineIntoView(idx, false);
+        } else {
+          scrollContainerRef.current?.scrollTo({ top: 0, behavior: "auto" });
+        }
       });
       return () => window.cancelAnimationFrame(frame);
     }
