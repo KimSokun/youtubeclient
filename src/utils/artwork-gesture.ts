@@ -93,3 +93,168 @@ export function resolveWheelTrackSwitch(
   }
   return null;
 }
+
+export interface CoverFlowQueueEntry {
+  index: number;
+  title: string;
+  artist: string;
+  coverUrl: string | null;
+  selected: boolean;
+}
+
+export interface CoverFlowPlaybackInfo {
+  title: string;
+  artist: string;
+  coverUrl: string | null;
+}
+
+export interface CoverFlowSlot {
+  offset: -2 | -1 | 0 | 1 | 2;
+  queueIndex: number | null;
+  title: string;
+  artist: string;
+  coverUrl: string | null;
+}
+
+const COVER_FLOW_OFFSETS: readonly (-2 | -1 | 0 | 1 | 2)[] = [-2, -1, 0, 1, 2];
+
+/**
+ * Resolves the 5-card 3D Cover Flow window (`-2, -1, 0, +1, +2`) centered on the
+ * currently playing track in YouTube Music's queue, leaving empty edges as frosted silhouettes.
+ */
+export function buildCoverFlowSlots(
+  queue: readonly CoverFlowQueueEntry[],
+  playback: CoverFlowPlaybackInfo,
+): CoverFlowSlot[] {
+  let centerPos = queue.findIndex((q) => q.selected);
+  if (centerPos < 0 && playback.title.trim()) {
+    const needle = playback.title.trim().toLowerCase();
+    centerPos = queue.findIndex((q) => q.title.trim().toLowerCase() === needle);
+  }
+
+  return COVER_FLOW_OFFSETS.map((offset) => {
+    if (offset === 0) {
+      const centerItem = centerPos >= 0 ? queue[centerPos] : undefined;
+      return {
+        offset,
+        queueIndex: centerItem ? centerItem.index : null,
+        title: playback.title || centerItem?.title || "No Track Playing",
+        artist: playback.artist || centerItem?.artist || "",
+        coverUrl: playback.coverUrl ?? centerItem?.coverUrl ?? null,
+      };
+    }
+
+    let neighbor: CoverFlowQueueEntry | undefined;
+    if (centerPos >= 0) {
+      neighbor = queue[centerPos + offset];
+    } else if (offset > 0 && queue.length > 0) {
+      neighbor = queue[offset - 1];
+    }
+
+    if (!neighbor) {
+      return {
+        offset,
+        queueIndex: null,
+        title: "",
+        artist: "",
+        coverUrl: null,
+      };
+    }
+
+    return {
+      offset,
+      queueIndex: neighbor.index,
+      title: neighbor.title,
+      artist: neighbor.artist,
+      coverUrl: neighbor.coverUrl,
+    };
+  });
+}
+
+export interface OrbitCarouselNode {
+  slotKey: number;
+  ringOffset: number;
+  queueIndex: number | null;
+  title: string;
+  artist: string;
+  coverUrl: string | null;
+  xPercent: number;
+  yPx: number;
+  zPx: number;
+  rotateYDeg: number;
+  scale: number;
+  opacity: number;
+  zIndex: number;
+  isFront: boolean;
+}
+
+const ORBIT_RING_OFFSETS: readonly number[] = [0, 1, 2, 3, -2, -1];
+
+/**
+ * Computes 3D elliptical orbital ring coordinates for up to 6 tracks centered on the active song.
+ * Passing `orbitBiasDeg` (from live pointer drag) revolves every card continuously around the ring.
+ */
+export function buildOrbitCarouselNodes(
+  queue: readonly CoverFlowQueueEntry[],
+  playback: CoverFlowPlaybackInfo,
+  orbitBiasDeg = 0,
+): OrbitCarouselNode[] {
+  let centerPos = queue.findIndex((q) => q.selected);
+  if (centerPos < 0 && playback.title.trim()) {
+    const needle = playback.title.trim().toLowerCase();
+    centerPos = queue.findIndex((q) => q.title.trim().toLowerCase() === needle);
+  }
+
+  return ORBIT_RING_OFFSETS.map((ringOffset, i) => {
+    let queueIndex: number | null = null;
+    let title = "";
+    let artist = "";
+    let coverUrl: string | null = null;
+
+    if (ringOffset === 0) {
+      const centerItem = centerPos >= 0 ? queue[centerPos] : undefined;
+      queueIndex = centerItem ? centerItem.index : null;
+      title = playback.title || centerItem?.title || "No Track Playing";
+      artist = playback.artist || centerItem?.artist || "";
+      coverUrl = playback.coverUrl ?? centerItem?.coverUrl ?? null;
+    } else {
+      const neighbor =
+        centerPos >= 0
+          ? queue[centerPos + ringOffset]
+          : ringOffset > 0 && queue.length > 0
+            ? queue[ringOffset - 1]
+            : undefined;
+      if (neighbor) {
+        queueIndex = neighbor.index;
+        title = neighbor.title;
+        artist = neighbor.artist;
+        coverUrl = neighbor.coverUrl;
+      }
+    }
+
+    const baseDeg = i * (360 / ORBIT_RING_OFFSETS.length);
+    const angleDeg = baseDeg + orbitBiasDeg;
+    const rad = (angleDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const frontWeight = (cos + 1) / 2;
+
+    return {
+      slotKey: ringOffset,
+      ringOffset,
+      queueIndex,
+      title,
+      artist,
+      coverUrl,
+      xPercent: Math.round(sin * 74 * 100) / 100,
+      yPx: Math.round((frontWeight - 0.5) * 26 * 100) / 100,
+      zPx: Math.round((cos - 1) * 110 * 100) / 100,
+      rotateYDeg: Math.round(-sin * 42 * 100) / 100,
+      scale: Math.round((0.5 + frontWeight * 0.5) * 1000) / 1000,
+      opacity: Math.round((0.3 + frontWeight * 0.7) * 1000) / 1000,
+      zIndex: Math.round(10 + frontWeight * 30),
+      isFront: ringOffset === 0,
+    };
+  });
+}
+

@@ -63,6 +63,8 @@ pub enum VisualizerStyleMode {
 pub enum ArtworkStyleMode {
     #[default]
     Standard,
+    CoverFlow,
+    OrbitCarousel,
     Vinyl,
     VinylSleeve,
     CdDisc,
@@ -593,6 +595,8 @@ mod tests {
 
         for a in [
             "standard",
+            "cover_flow",
+            "orbit_carousel",
             "vinyl",
             "vinyl_sleeve",
             "cd_disc",

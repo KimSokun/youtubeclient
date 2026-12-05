@@ -24,6 +24,8 @@ export type VisualizerStyleMode =
 
 export type ArtworkStyleMode =
   | "standard"
+  | "cover_flow"
+  | "orbit_carousel"
   | "vinyl"
   | "vinyl_sleeve"
   | "cd_disc"
@@ -268,6 +270,8 @@ export interface ArtworkStyleOption {
  */
 export const ARTWORK_STYLE_OPTIONS: readonly ArtworkStyleOption[] = [
   { id: "standard", shortLabel: "Rounded", name: "Classic Rounded", desc: "Clean Apple Music cover" },
+  { id: "cover_flow", shortLabel: "Cover Flow", name: "3D Cover Flow", desc: "3D tilted queue carousel" },
+  { id: "orbit_carousel", shortLabel: "Orbit 3D", name: "3D Orbit Carousel", desc: "Circular 3D orbiting albums" },
   { id: "vinyl", shortLabel: "Vinyl", name: "Spinning Vinyl", desc: "Rotating record disc" },
   { id: "vinyl_sleeve", shortLabel: "Sleeve", name: "Vinyl Sleeve", desc: "Jacket with peeking LP" },
   { id: "cd_disc", shortLabel: "CD Disc", name: "CD Disc", desc: "Holographic spinning CD" },

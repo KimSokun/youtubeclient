@@ -54,6 +54,10 @@ import {
 import { MusicVisualizer } from "./MusicVisualizer";
 import { useDialogA11y } from "../hooks/useDialogA11y";
 import { useArtworkSwipeGesture } from "../hooks/useArtworkSwipeGesture";
+import {
+  buildCoverFlowSlots,
+  buildOrbitCarouselNodes,
+} from "../utils/artwork-gesture";
 
 interface LyricsOverlayProps {
   mode: "lyrics_full" | "lyrics_split";
@@ -242,6 +246,8 @@ interface ArtworkShowcaseProps {
   playback: PlaybackSnapshot;
   palette: ThemePalette;
   trackSeed: string;
+  queueItems: YtmQueueItem[];
+  onSelectQueueItem: (queueIndex: number) => void;
   getLivePositionMs: () => number;
 }
 
@@ -252,6 +258,8 @@ function ArtworkShowcase({
   playback,
   palette,
   trackSeed,
+  queueItems,
+  onSelectQueueItem,
   getLivePositionMs,
 }: ArtworkShowcaseProps) {
   const spinPlayState: CSSProperties = {
@@ -261,6 +269,290 @@ function ArtworkShowcase({
   const swipe = useArtworkSwipeGesture(triggerTrackDirection);
 
   const renderArtworkVisual = () => {
+    if (artworkStyle === "cover_flow") {
+      const slots = buildCoverFlowSlots(queueItems, {
+        title: playback.title,
+        artist: playback.artist,
+        coverUrl: playback.cover_url,
+      });
+
+      const wingTransform = (offset: -2 | -1 | 0 | 1 | 2): CSSProperties => {
+        switch (offset) {
+          case -2:
+            return {
+              transform: "translate3d(-72%, 2px, -160px) rotateY(46deg) scale(0.66)",
+              opacity: 0.56,
+              zIndex: 10,
+            };
+          case -1:
+            return {
+              transform: "translate3d(-44%, 1px, -85px) rotateY(36deg) scale(0.80)",
+              opacity: 0.86,
+              zIndex: 20,
+            };
+          case 1:
+            return {
+              transform: "translate3d(44%, 1px, -85px) rotateY(-36deg) scale(0.80)",
+              opacity: 0.86,
+              zIndex: 20,
+            };
+          case 2:
+            return {
+              transform: "translate3d(72%, 2px, -160px) rotateY(-46deg) scale(0.66)",
+              opacity: 0.56,
+              zIndex: 10,
+            };
+          default:
+            return {
+              transform: "translate3d(0%, 0px, 0px) rotateY(0deg) scale(1)",
+              opacity: 1,
+              zIndex: 30,
+            };
+        }
+      };
+
+      return (
+        <div className="relative flex w-full flex-col items-center">
+          <div
+            style={{ perspective: "1100px" }}
+            className="relative flex h-[min(235px,32vh)] w-full items-center justify-center"
+          >
+            {slots.map((slot) => {
+              if (slot.offset === 0) {
+                return (
+                  <div
+                    key="center"
+                    style={wingTransform(0)}
+                    className="relative aspect-square h-[min(220px,30vh)] w-[min(220px,30vh)] overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-white/45 shadow-[0_26px_75px_rgba(0,0,0,0.85)]"
+                  >
+                    {slot.coverUrl ? (
+                      <img
+                        src={slot.coverUrl}
+                        alt={slot.title}
+                        draggable={false}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center">
+                        <Disc3 className="h-16 w-16 text-white/30" />
+                      </div>
+                    )}
+                    <div
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          "linear-gradient(135deg, rgba(255,255,255,0.28) 0%, transparent 28%, transparent 74%, rgba(255,255,255,0.16) 100%)",
+                      }}
+                    />
+                  </div>
+                );
+              }
+
+              const fallbackDir = slot.offset < 0 ? "previous" : "next";
+              const label = slot.title
+                ? `Play ${slot.title}${slot.artist ? ` — ${slot.artist}` : ""}`
+                : fallbackDir === "previous"
+                  ? "Previous song"
+                  : "Next song";
+
+              return (
+                <button
+                  key={slot.offset}
+                  type="button"
+                  aria-label={label}
+                  title={slot.title || label}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (slot.queueIndex !== null) {
+                      onSelectQueueItem(slot.queueIndex);
+                    } else {
+                      swipe.triggerTrackSwitch(fallbackDir);
+                    }
+                  }}
+                  style={wingTransform(slot.offset)}
+                  className="absolute aspect-square h-[min(205px,28vh)] w-[min(205px,28vh)] overflow-hidden rounded-2xl border border-white/25 bg-zinc-900/90 shadow-[0_18px_50px_rgba(0,0,0,0.72)] transition-all duration-300 hover:brightness-115 active:scale-95 cursor-pointer"
+                >
+                  {slot.coverUrl ? (
+                    <img
+                      src={slot.coverUrl}
+                      alt={slot.title}
+                      draggable={false}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      className="flex h-full w-full items-center justify-center"
+                      style={{
+                        background:
+                          "linear-gradient(145deg, rgba(255,255,255,0.1), rgba(14,14,22,0.88))",
+                      }}
+                    >
+                      <Disc3 className="h-9 w-9 text-white/20" />
+                    </div>
+                  )}
+                  <div
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        slot.offset < 0
+                          ? "linear-gradient(90deg, rgba(0,0,0,0.42) 0%, transparent 65%, rgba(255,255,255,0.18) 100%)"
+                          : "linear-gradient(270deg, rgba(0,0,0,0.42) 0%, transparent 65%, rgba(255,255,255,0.18) 100%)",
+                    }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Glossy studio floor reflection beneath Cover Flow */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none relative -mt-2 h-8 w-[84%] overflow-hidden"
+            style={{
+              maskImage: "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, transparent 92%)",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, transparent 92%)",
+            }}
+          >
+            <div
+              className="absolute inset-0 blur-md opacity-75"
+              style={{
+                background: `radial-gradient(ellipse at center top, ${palette.accent_glow} 0%, transparent 72%)`,
+              }}
+            />
+            {playback.cover_url ? (
+              <img
+                src={playback.cover_url}
+                alt=""
+                draggable={false}
+                className="mx-auto h-24 w-[min(210px,28vh)] object-cover opacity-32 blur-[4px] scale-y-[-1]"
+              />
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    if (artworkStyle === "orbit_carousel") {
+      const orbitBiasDeg = -(
+        (swipe.isDragging ? swipe.dragOffsetX : swipe.switchNudgeX) * 0.48
+      );
+      const nodes = buildOrbitCarouselNodes(
+        queueItems,
+        {
+          title: playback.title,
+          artist: playback.artist,
+          coverUrl: playback.cover_url,
+        },
+        orbitBiasDeg,
+      );
+
+      return (
+        <div className="relative flex w-full flex-col items-center">
+          <div
+            style={{ perspective: "1150px" }}
+            className="relative flex h-[min(248px,34vh)] w-full items-center justify-center"
+          >
+            {/* Tilted orbital path ring behind cards */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute h-[230px] w-[92%] rounded-full border border-white/18"
+              style={{
+                transform: "rotateX(75deg) translateZ(-45px)",
+                boxShadow: `0 0 34px ${palette.accent_glow}, inset 0 0 24px ${palette.accent_glow}`,
+              }}
+            />
+
+            {nodes.map((node) => {
+              const cardStyle: CSSProperties = {
+                transform: `translate3d(${node.xPercent}%, ${node.yPx}px, ${node.zPx}px) rotateY(${node.rotateYDeg}deg) scale(${node.scale})`,
+                opacity: node.opacity,
+                zIndex: node.zIndex,
+                transition: swipe.isDragging
+                  ? "none"
+                  : "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease",
+              };
+
+              if (node.isFront) {
+                return (
+                  <div
+                    key={node.slotKey}
+                    style={cardStyle}
+                    className="relative aspect-square h-[min(198px,28vh)] w-[min(198px,28vh)] overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-white/50 shadow-[0_24px_70px_rgba(0,0,0,0.88)]"
+                  >
+                    {node.coverUrl ? (
+                      <img
+                        src={node.coverUrl}
+                        alt={node.title}
+                        draggable={false}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center">
+                        <Disc3 className="h-16 w-16 text-white/30" />
+                      </div>
+                    )}
+                    <div
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          "linear-gradient(135deg, rgba(255,255,255,0.3) 0%, transparent 34%, transparent 74%, rgba(255,255,255,0.14) 100%)",
+                      }}
+                    />
+                  </div>
+                );
+              }
+
+              const fallbackDir = node.ringOffset < 0 ? "previous" : "next";
+              const label = node.title
+                ? `Play ${node.title}${node.artist ? ` — ${node.artist}` : ""}`
+                : fallbackDir === "previous"
+                  ? "Previous song"
+                  : "Next song";
+
+              return (
+                <button
+                  key={node.slotKey}
+                  type="button"
+                  aria-label={label}
+                  title={node.title || label}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (node.queueIndex !== null) {
+                      onSelectQueueItem(node.queueIndex);
+                    } else {
+                      swipe.triggerTrackSwitch(fallbackDir);
+                    }
+                  }}
+                  style={cardStyle}
+                  className="absolute aspect-square h-[min(182px,25vh)] w-[min(182px,25vh)] overflow-hidden rounded-2xl border border-white/25 bg-zinc-900/90 shadow-[0_18px_50px_rgba(0,0,0,0.75)] hover:brightness-115 active:scale-95 cursor-pointer"
+                >
+                  {node.coverUrl ? (
+                    <img
+                      src={node.coverUrl}
+                      alt={node.title}
+                      draggable={false}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      className="flex h-full w-full items-center justify-center"
+                      style={{
+                        background:
+                          "linear-gradient(145deg, rgba(255,255,255,0.12), rgba(14,14,22,0.88))",
+                      }}
+                    >
+                      <Disc3 className="h-8 w-8 text-white/25" />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
     if (artworkStyle === "vinyl") {
       return (
         <div
@@ -551,9 +843,17 @@ function ArtworkShowcase({
     );
   };
 
+  const isCoverFlow = artworkStyle === "cover_flow";
+  const isOrbit = artworkStyle === "orbit_carousel";
+  const isCarouselStage = isCoverFlow || isOrbit;
+
   return (
     <div className="hidden lg:flex h-full min-h-0 flex-col items-center justify-center overflow-hidden py-4">
-      <div className="relative flex flex-col items-center w-[min(340px,42vh)] max-w-full">
+      <div
+        className={`relative flex flex-col items-center max-w-full ${
+          isCarouselStage ? "w-[min(480px,96%)]" : "w-[min(340px,42vh)]"
+        }`}
+      >
         {beatPulse ? (
           <div
             aria-hidden="true"
@@ -586,7 +886,7 @@ function ArtworkShowcase({
               aria-label="Album artwork — drag or scroll left and right to switch songs"
               tabIndex={0}
               {...swipe.handlers}
-              style={swipe.containerStyle}
+              style={isOrbit ? { touchAction: "pan-y" } : swipe.containerStyle}
               className="group relative w-full select-none rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-grab active:cursor-grabbing"
             >
               {renderArtworkVisual()}
@@ -609,7 +909,11 @@ function ArtworkShowcase({
                   e.stopPropagation();
                   swipe.triggerTrackSwitch("previous");
                 }}
-                className="k2-glass-surface absolute top-1/2 -left-4 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-black/80 active:scale-90 transition-all cursor-pointer"
+                className={`k2-glass-surface absolute top-1/2 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md hover:bg-black/80 active:scale-90 transition-all cursor-pointer ${
+                  isCarouselStage
+                    ? "left-0 opacity-85 hover:opacity-100"
+                    : "-left-4 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                }`}
               >
                 <ChevronLeft aria-hidden="true" className="h-4.5 w-4.5" />
               </button>
@@ -622,7 +926,11 @@ function ArtworkShowcase({
                   e.stopPropagation();
                   swipe.triggerTrackSwitch("next");
                 }}
-                className="k2-glass-surface absolute top-1/2 -right-4 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-black/80 active:scale-90 transition-all cursor-pointer"
+                className={`k2-glass-surface absolute top-1/2 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md hover:bg-black/80 active:scale-90 transition-all cursor-pointer ${
+                  isCarouselStage
+                    ? "right-0 opacity-85 hover:opacity-100"
+                    : "-right-4 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                }`}
               >
                 <ChevronRight aria-hidden="true" className="h-4.5 w-4.5" />
               </button>
@@ -630,7 +938,9 @@ function ArtworkShowcase({
           </div>
         </div>
 
-        <div className="mt-5 w-full text-left">
+        <div
+          className={`mt-5 w-full ${isCarouselStage ? "text-center" : "text-left"}`}
+        >
           <h2 className="truncate text-[20px] font-bold tracking-tight text-white">
             {playback.title || "No Track Playing"}
           </h2>
@@ -784,14 +1094,19 @@ export function LyricsOverlay({
     };
   }, [playback.is_playing, rightTab, getLivePositionMs]);
 
-  // Refresh live Up Next queue whenever Queue tab is open or track changes
+  // Refresh live Up Next queue whenever Queue tab or 3D Carousel styles are active, or track changes
   useEffect(() => {
-    if (rightTab !== "queue") return;
+    const needQueue =
+      rightTab === "queue" ||
+      (isFull &&
+        (config.appearance.artwork_style === "cover_flow" ||
+          config.appearance.artwork_style === "orbit_carousel"));
+    if (!needQueue) return;
     const syncQueue = () => setQueueItems(readYtmQueueItems());
     syncQueue();
     const timer = window.setInterval(syncQueue, 1800);
     return () => window.clearInterval(timer);
-  }, [rightTab, trackId]);
+  }, [rightTab, isFull, config.appearance.artwork_style, trackId]);
 
   const runLyricsFetch = useCallback(
     (
@@ -1732,6 +2047,11 @@ export function LyricsOverlay({
             playback={playback}
             palette={palette}
             trackSeed={trackId}
+            queueItems={queueItems}
+            onSelectQueueItem={(idx) => {
+              playYtmQueueItem(idx);
+              window.setTimeout(() => setQueueItems(readYtmQueueItems()), 350);
+            }}
             getLivePositionMs={getLivePositionMs}
           />
         ) : isCinema ? (

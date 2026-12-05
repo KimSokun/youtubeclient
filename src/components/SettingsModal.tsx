@@ -759,7 +759,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/90">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-zinc-300">
-                v0.2.9
+                v0.2.10
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-zinc-300">
@@ -1212,7 +1212,7 @@ export function SettingsModal({
                       Live audio-reactive canvas visuals in Now Playing, Lyrics,
                       and Player Bar.
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {VISUALIZER_STYLES.map((vis) => {
                         const active =
                           config.appearance.visualizer_style === vis.id;
@@ -1264,7 +1264,7 @@ export function SettingsModal({
                       Choose how album artwork animates inside Full-Screen
                       Lyrics.
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {ARTWORK_STYLE_OPTIONS.map((art) => {
                         const active =
                           config.appearance.artwork_style === art.id;
@@ -1855,7 +1855,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/14 px-2 py-0.5 text-[11px] font-medium text-white/90">
-                        v0.2.9
+                        v0.2.10
                       </span>
                     </div>
                     <p className="text-xs text-zinc-300 mt-1">

@@ -17,6 +17,8 @@ import {
   TRANSLATE_LANGUAGES,
 } from "../src/types/ipc.ts";
 import {
+  buildCoverFlowSlots,
+  buildOrbitCarouselNodes,
   clampRubberBandDrag,
   createWheelGestureState,
   resolvePointerSwipeTrackSwitch,
@@ -102,19 +104,73 @@ test("track identity detection triggers fresh reset only on real song changes", 
   assert.equal(didTrackIdentityChange(trackA, trackB), true);
 });
 
-test("ARTWORK_STYLE_OPTIONS exposes all 9 unique artwork styles", () => {
-  assert.equal(ARTWORK_STYLE_OPTIONS.length, 9);
+test("ARTWORK_STYLE_OPTIONS exposes all 11 unique artwork styles including cover_flow and orbit_carousel", () => {
+  assert.equal(ARTWORK_STYLE_OPTIONS.length, 11);
   const ids = new Set(ARTWORK_STYLE_OPTIONS.map((o) => o.id));
-  assert.equal(ids.size, 9);
+  assert.equal(ids.size, 11);
   for (const opt of ARTWORK_STYLE_OPTIONS) {
     assert.ok(opt.shortLabel.trim().length > 0);
     assert.ok(opt.name.trim().length > 0);
     assert.ok(opt.desc.trim().length > 0);
   }
+  assert.ok(ids.has("cover_flow"));
+  assert.ok(ids.has("orbit_carousel"));
   assert.ok(ids.has("vinyl_sleeve"));
   assert.ok(ids.has("glass_prism"));
   assert.ok(ids.has("polaroid_frame"));
   assert.ok(ids.has("cassette_deck"));
+});
+
+test("buildOrbitCarouselNodes places active track in front and revolves smoothly on drag", () => {
+  const queue = [
+    { index: 0, title: "Track A", artist: "Artist", coverUrl: "u0", selected: false },
+    { index: 1, title: "Track B", artist: "Artist", coverUrl: "u1", selected: true },
+    { index: 2, title: "Track C", artist: "Artist", coverUrl: "u2", selected: false },
+  ];
+  const rest = buildOrbitCarouselNodes(queue, {
+    title: "Track B",
+    artist: "Artist",
+    coverUrl: "hi-b",
+  });
+  assert.equal(rest.length, 6);
+  const front = rest[0]!;
+  assert.equal(front.title, "Track B");
+  assert.equal(front.scale, 1);
+  assert.equal(front.zIndex, 40);
+  assert.equal(rest[3]!.scale, 0.5); // 180 deg back arc
+
+  const dragged = buildOrbitCarouselNodes(
+    queue,
+    { title: "Track B", artist: "Artist", coverUrl: "hi-b" },
+    60,
+  );
+  assert.notEqual(dragged[0]!.xPercent, 0);
+});
+
+test("buildCoverFlowSlots centers active queue item with 2 tilted wings on each side", () => {
+  const queue = [
+    { index: 0, title: "Dawn FM", artist: "The Weeknd", coverUrl: "u0", selected: false },
+    { index: 1, title: "Starboy", artist: "The Weeknd", coverUrl: "u1", selected: false },
+    { index: 2, title: "After Hours", artist: "The Weeknd", coverUrl: "u2", selected: true },
+    { index: 3, title: "Beauty Behind the Madness", artist: "The Weeknd", coverUrl: "u3", selected: false },
+    { index: 4, title: "Kiss Land", artist: "The Weeknd", coverUrl: "u4", selected: false },
+  ];
+  const slots = buildCoverFlowSlots(queue, {
+    title: "After Hours",
+    artist: "The Weeknd",
+    coverUrl: "hi-res-2",
+  });
+  assert.equal(slots.length, 5);
+  assert.deepEqual(
+    slots.map((s) => [s.offset, s.title, s.coverUrl]),
+    [
+      [-2, "Dawn FM", "u0"],
+      [-1, "Starboy", "u1"],
+      [0, "After Hours", "hi-res-2"],
+      [1, "Beauty Behind the Madness", "u3"],
+      [2, "Kiss Land", "u4"],
+    ],
+  );
 });
 
 test("artwork gesture helpers resolve horizontal swipe and wheel switching with inertia cooldown", () => {

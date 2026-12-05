@@ -27,6 +27,8 @@ interface DragOrigin {
 
 export interface ArtworkSwipeGestureResult {
   isDragging: boolean;
+  dragOffsetX: number;
+  switchNudgeX: number;
   pendingDirection: TrackSwitchDirection | null;
   triggerTrackSwitch: (direction: TrackSwitchDirection) => void;
   containerStyle: CSSProperties;
@@ -200,6 +202,8 @@ export function useArtworkSwipeGesture(
 
   return {
     isDragging,
+    dragOffsetX,
+    switchNudgeX,
     pendingDirection,
     triggerTrackSwitch,
     containerStyle,

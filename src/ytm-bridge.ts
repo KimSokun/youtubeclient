@@ -43,7 +43,7 @@ type PolymerQueueElement = HTMLElement & {
 
 function readQueueItemCoverUrl(node: PolymerQueueElement): string | null {
   const img = node.querySelector<HTMLImageElement>("img");
-  const fromDom = upgradeArtworkUrl(img?.currentSrc || img?.src, 120);
+  const fromDom = upgradeArtworkUrl(img?.currentSrc || img?.src, 320);
   if (fromDom) return fromDom;
 
   const data = node.data ?? node.__data?.data;
@@ -52,7 +52,7 @@ function readQueueItemCoverUrl(node: PolymerQueueElement): string | null {
     data?.playlistPanelVideoRenderer?.thumbnail?.thumbnails;
   if (Array.isArray(thumbs) && thumbs.length > 0) {
     const rawThumb = thumbs[thumbs.length - 1]?.url;
-    const upgraded = upgradeArtworkUrl(rawThumb, 120);
+    const upgraded = upgradeArtworkUrl(rawThumb, 320);
     if (upgraded) return upgraded;
   }
 
