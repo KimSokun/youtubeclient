@@ -25,8 +25,12 @@ export type VisualizerStyleMode =
 export type ArtworkStyleMode =
   | "standard"
   | "vinyl"
+  | "vinyl_sleeve"
   | "cd_disc"
   | "floating_3d"
+  | "glass_prism"
+  | "polaroid_frame"
+  | "cassette_deck"
   | "cinema_focus";
 
 export type LyricsStyleMode =
@@ -250,4 +254,26 @@ export const TRANSLATE_LANGUAGES: readonly LanguageOption[] = [
   { code: "es", label: "Spanish (Español)", badge: "ES" },
   { code: "fr", label: "French (Français)", badge: "FR" },
   { code: "de", label: "German (Deutsch)", badge: "DE" },
+];
+
+export interface ArtworkStyleOption {
+  id: ArtworkStyleMode;
+  shortLabel: string;
+  name: string;
+  desc: string;
+}
+
+/**
+ * Shared artwork showcase presets reused identically across Lyrics Visuals Bar and Settings.
+ */
+export const ARTWORK_STYLE_OPTIONS: readonly ArtworkStyleOption[] = [
+  { id: "standard", shortLabel: "Rounded", name: "Classic Rounded", desc: "Clean Apple Music cover" },
+  { id: "vinyl", shortLabel: "Vinyl", name: "Spinning Vinyl", desc: "Rotating record disc" },
+  { id: "vinyl_sleeve", shortLabel: "Sleeve", name: "Vinyl Sleeve", desc: "Jacket with peeking LP" },
+  { id: "cd_disc", shortLabel: "CD Disc", name: "CD Disc", desc: "Holographic spinning CD" },
+  { id: "floating_3d", shortLabel: "3D Float", name: "3D Float Card", desc: "Perspective glass tilt" },
+  { id: "glass_prism", shortLabel: "Liquid Glass", name: "Liquid Glass", desc: "Frosted prism depth frame" },
+  { id: "polaroid_frame", shortLabel: "Polaroid", name: "Polaroid Print", desc: "Gallery instant photo frame" },
+  { id: "cassette_deck", shortLabel: "Cassette", name: "Retro Cassette", desc: "Dual spinning tape reels" },
+  { id: "cinema_focus", shortLabel: "Cinema", name: "Cinema Focus", desc: "Centered wide lyrics" },
 ];

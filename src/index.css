@@ -65,6 +65,15 @@
   }
 }
 
+@keyframes pulse-glass-float {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.012);
+  }
+}
+
 @keyframes pulse-beat-aura {
   0%, 100% {
     transform: scale(1);
@@ -92,6 +101,16 @@
 
 .pulse-3d-float {
   animation: pulse-3d-float 7.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pulse-glass-float {
+  animation: pulse-glass-float 6.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pulse-reel-spin {
+  animation: pulse-vinyl-spin 5.5s linear infinite;
   will-change: transform;
 }
 
@@ -155,6 +174,8 @@
   .pulse-note-breathe,
   .pulse-vinyl-spin,
   .pulse-3d-float,
+  .pulse-glass-float,
+  .pulse-reel-spin,
   .pulse-beat-aura {
     animation: none !important;
   }

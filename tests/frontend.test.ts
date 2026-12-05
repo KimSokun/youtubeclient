@@ -12,7 +12,10 @@ import {
   hexToRgb,
   sampleSpectrumBand,
 } from "../src/utils/visualizer-helpers.ts";
-import { TRANSLATE_LANGUAGES } from "../src/types/ipc.ts";
+import {
+  ARTWORK_STYLE_OPTIONS,
+  TRANSLATE_LANGUAGES,
+} from "../src/types/ipc.ts";
 import { buildTrackIdentity, didTrackIdentityChange } from "../src/ytm-bridge.ts";
 
 test("TRANSLATE_LANGUAGES starts with Khmer and English for quick picker", () => {
@@ -91,4 +94,19 @@ test("track identity detection triggers fresh reset only on real song changes", 
   assert.equal(didTrackIdentityChange(trackA, trackSameDiffCase), false);
   assert.equal(didTrackIdentityChange(trackA, ""), false);
   assert.equal(didTrackIdentityChange(trackA, trackB), true);
+});
+
+test("ARTWORK_STYLE_OPTIONS exposes all 9 unique artwork styles", () => {
+  assert.equal(ARTWORK_STYLE_OPTIONS.length, 9);
+  const ids = new Set(ARTWORK_STYLE_OPTIONS.map((o) => o.id));
+  assert.equal(ids.size, 9);
+  for (const opt of ARTWORK_STYLE_OPTIONS) {
+    assert.ok(opt.shortLabel.trim().length > 0);
+    assert.ok(opt.name.trim().length > 0);
+    assert.ok(opt.desc.trim().length > 0);
+  }
+  assert.ok(ids.has("vinyl_sleeve"));
+  assert.ok(ids.has("glass_prism"));
+  assert.ok(ids.has("polaroid_frame"));
+  assert.ok(ids.has("cassette_deck"));
 });

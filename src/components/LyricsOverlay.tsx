@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  ARTWORK_STYLE_OPTIONS,
   TRANSLATE_LANGUAGES,
   type AppConfig,
   type ArtworkStyleMode,
@@ -69,14 +70,6 @@ const QUICK_VISUALIZERS: Array<{ id: VisualizerStyleMode; label: string }> = [
   { id: "radial_halo", label: "Orbital Halo" },
   { id: "starfield_particles", label: "Cosmic Orbs" },
   { id: "retro_led", label: "Retro LED" },
-];
-
-const QUICK_ARTWORKS: Array<{ id: ArtworkStyleMode; label: string }> = [
-  { id: "standard", label: "Rounded" },
-  { id: "vinyl", label: "Vinyl" },
-  { id: "cd_disc", label: "CD Disc" },
-  { id: "floating_3d", label: "3D Float" },
-  { id: "cinema_focus", label: "Cinema" },
 ];
 
 const QUICK_TRANSLATE_PRIMARY = TRANSLATE_LANGUAGES.filter((l) => l.primary);
@@ -321,6 +314,182 @@ function ArtworkShowcase({
           />
           <div className="pointer-events-none absolute top-1/2 left-1/2 h-[28%] w-[28%] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/40 bg-white/15 backdrop-blur-sm flex items-center justify-center">
             <div className="h-6 w-6 rounded-full bg-zinc-950/95 ring-2 ring-white/45" />
+          </div>
+        </div>
+      );
+    }
+
+    if (artworkStyle === "vinyl_sleeve") {
+      return (
+        <div className="relative aspect-square w-full flex items-center">
+          {/* Peeking rotating LP record tucked behind jacket (wrapper handles positioning, inner disc handles transform rotation) */}
+          <div className="absolute right-0 top-[11%] w-[78%] aspect-square">
+            <div
+              style={{
+                ...spinPlayState,
+                background:
+                  "repeating-radial-gradient(circle at center, #141418 0px, #141418 2px, #0b0b0f 3px, #191920 4.5px)",
+              }}
+              className="pulse-vinyl-spin relative h-full w-full rounded-full p-[28%] shadow-[0_20px_60px_rgba(0,0,0,0.68)] ring-1 ring-white/15"
+            >
+              <div className="relative h-full w-full overflow-hidden rounded-full bg-zinc-900 ring-2 ring-black/75">
+                {playback.cover_url ? (
+                  <img
+                    src={playback.cover_url}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : null}
+                <div className="absolute top-1/2 left-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-zinc-950 ring-1 ring-white/40" />
+              </div>
+            </div>
+          </div>
+
+          {/* Outer matte sleeve jacket */}
+          <div className="relative z-10 w-[78%] aspect-square overflow-hidden rounded-xl bg-zinc-900 shadow-[0_24px_65px_rgba(0,0,0,0.72)] ring-1 ring-white/25">
+            {playback.cover_url ? (
+              <img
+                src={playback.cover_url}
+                alt={playback.title}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center">
+                <Disc3 className="h-16 w-16 text-white/30" />
+              </div>
+            )}
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(125deg, rgba(255,255,255,0.18) 0%, transparent 45%, rgba(0,0,0,0.22) 100%)",
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (artworkStyle === "glass_prism") {
+      return (
+        <div
+          style={{
+            ...spinPlayState,
+            boxShadow: `0 28px 80px rgba(0,0,0,0.62), inset 0 1px 0 rgba(255,255,255,0.35), 0 0 42px ${palette.accent_glow}`,
+          }}
+          className="pulse-glass-float k2-glass-surface relative aspect-square w-full rounded-[28px] border border-white/28 bg-white/[0.11] p-3.5 backdrop-blur-2xl"
+        >
+          <div className="relative h-full w-full overflow-hidden rounded-[18px] bg-zinc-900 ring-1 ring-white/25">
+            {playback.cover_url ? (
+              <img
+                src={playback.cover_url}
+                alt={playback.title}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center">
+                <Disc3 className="h-20 w-20 text-white/30" />
+              </div>
+            )}
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(140deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0.04) 36%, transparent 62%)",
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (artworkStyle === "polaroid_frame") {
+      return (
+        <div className="w-full rounded-xl bg-[#f4f1ea] p-3 pb-4 shadow-[0_26px_72px_rgba(0,0,0,0.62)] ring-1 ring-black/15 -rotate-2 hover:rotate-0 transition-transform duration-500">
+          <div className="aspect-square w-full overflow-hidden rounded-md bg-zinc-200 ring-1 ring-black/10">
+            {playback.cover_url ? (
+              <img
+                src={playback.cover_url}
+                alt={playback.title}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-zinc-800">
+                <Disc3 className="h-16 w-16 text-white/35" />
+              </div>
+            )}
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-2 px-1">
+            <span className="truncate text-xs font-semibold tracking-tight text-zinc-900">
+              {playback.album || playback.artist || "K2YouTube Music"}
+            </span>
+            {playback.duration_ms > 0 ? (
+              <span className="shrink-0 font-mono text-[11px] font-medium text-zinc-600">
+                {formatTime(playback.duration_ms)}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    if (artworkStyle === "cassette_deck") {
+      return (
+        <div className="flex aspect-square w-full items-center justify-center">
+          <div className="k2-glass-surface relative flex aspect-[4/3] w-full flex-col justify-between overflow-hidden rounded-2xl border border-white/22 bg-zinc-900/92 p-3.5 shadow-[0_26px_75px_rgba(0,0,0,0.68)]">
+            {/* Corner cassette shell screws */}
+            <span aria-hidden="true" className="absolute top-2 left-2 h-1.5 w-1.5 rounded-full bg-white/30" />
+            <span aria-hidden="true" className="absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-white/30" />
+            <span aria-hidden="true" className="absolute bottom-2 left-2 h-1.5 w-1.5 rounded-full bg-white/30" />
+            <span aria-hidden="true" className="absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-white/30" />
+
+            {/* Sticker artwork label & dual-reel cutout window */}
+            <div className="relative flex flex-1 flex-col justify-between overflow-hidden rounded-xl border border-white/15 bg-zinc-950 p-2.5">
+              {playback.cover_url ? (
+                <img
+                  src={playback.cover_url}
+                  alt={playback.title}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+                />
+              ) : null}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/70 via-black/35 to-black/75" />
+
+              <div className="relative z-10 flex items-center justify-between gap-2 px-1">
+                <span className="truncate text-[10px] font-bold uppercase tracking-widest text-white/90">
+                  {playback.artist || "STEREO C-90"}
+                </span>
+                <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white/90">
+                  SIDE A
+                </span>
+              </div>
+
+              <div className="relative z-10 mx-auto flex w-[88%] items-center justify-between gap-2 rounded-full border border-white/25 bg-zinc-950/92 px-3 py-1.5 shadow-inner">
+                <div
+                  style={spinPlayState}
+                  className="pulse-reel-spin relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-white/40 bg-zinc-800"
+                >
+                  <span className="absolute h-full w-0.5 bg-white/25" />
+                  <span className="absolute h-0.5 w-full bg-white/25" />
+                  <span className="relative h-3.5 w-3.5 rounded-full bg-zinc-950 ring-1 ring-white/55" />
+                </div>
+                <div className="h-5 min-w-0 flex-1 rounded border border-white/12 bg-zinc-900/95" />
+                <div
+                  style={spinPlayState}
+                  className="pulse-reel-spin relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-white/40 bg-zinc-800"
+                >
+                  <span className="absolute h-full w-0.5 bg-white/25" />
+                  <span className="absolute h-0.5 w-full bg-white/25" />
+                  <span className="relative h-3.5 w-3.5 rounded-full bg-zinc-950 ring-1 ring-white/55" />
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom cassette bridge lip */}
+            <div className="mx-auto mt-2.5 flex h-5 w-[72%] items-center justify-around rounded-t-lg border-x border-t border-white/15 bg-zinc-950/95 px-5">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-zinc-800 ring-1 ring-white/25" />
+              <span aria-hidden="true" className="h-1.5 w-10 rounded-full bg-white/15" />
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-zinc-800 ring-1 ring-white/25" />
+            </div>
           </div>
         </div>
       );
@@ -698,6 +867,7 @@ export function LyricsOverlay({
       return;
     }
 
+    setTranslations(null);
     setTranslating(true);
     setTranslateError(null);
     void invoke<string[]>("translate_lyrics", {
@@ -1407,7 +1577,7 @@ export function LyricsOverlay({
                 <span className="text-xs font-semibold uppercase tracking-wider text-white/70 mr-1">
                   Artwork
                 </span>
-                {QUICK_ARTWORKS.map((a) => {
+                {ARTWORK_STYLE_OPTIONS.map((a) => {
                   const active = config.appearance.artwork_style === a.id;
                   return (
                     <button
@@ -1429,7 +1599,7 @@ export function LyricsOverlay({
                           : "bg-white/12 text-white/85 hover:bg-white/22"
                       }`}
                     >
-                      {a.label}
+                      {a.shortLabel}
                     </button>
                   );
                 })}

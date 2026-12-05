@@ -18,11 +18,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  ARTWORK_STYLE_OPTIONS,
   DEFAULT_CONFIG,
   TRANSLATE_LANGUAGES,
   type AccountInfo,
   type AppConfig,
-  type ArtworkStyleMode,
   type AudioOutputDevice,
   type LyricsStyleMode,
   type ShortcutSettings,
@@ -174,18 +174,6 @@ const VISUALIZER_STYLES: Array<{
   { id: "starfield_particles", name: "Cosmic Orbs", desc: "Floating bass-reactive light bokeh" },
   { id: "retro_led", name: "Retro LED", desc: "Classic hi-fi studio LED equalizer" },
   { id: "none", name: "Off", desc: "Disable live music visualizers" },
-];
-
-const ARTWORK_STYLES: Array<{
-  id: ArtworkStyleMode;
-  name: string;
-  desc: string;
-}> = [
-  { id: "standard", name: "Classic Rounded", desc: "Clean Apple Music cover" },
-  { id: "vinyl", name: "Spinning Vinyl", desc: "Rotating record disc" },
-  { id: "cd_disc", name: "CD Disc", desc: "Holographic spinning CD" },
-  { id: "floating_3d", name: "3D Float Card", desc: "Perspective glass tilt" },
-  { id: "cinema_focus", name: "Cinema Focus", desc: "Centered wide lyrics" },
 ];
 
 function ToggleRow({
@@ -771,7 +759,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/90">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-zinc-300">
-                v0.2.7
+                v0.2.8
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-zinc-300">
@@ -1276,8 +1264,8 @@ export function SettingsModal({
                       Choose how album artwork animates inside Full-Screen
                       Lyrics.
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      {ARTWORK_STYLES.map((art) => {
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {ARTWORK_STYLE_OPTIONS.map((art) => {
                         const active =
                           config.appearance.artwork_style === art.id;
                         return (
@@ -1867,7 +1855,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/14 px-2 py-0.5 text-[11px] font-medium text-white/90">
-                        v0.2.7
+                        v0.2.8
                       </span>
                     </div>
                     <p className="text-xs text-zinc-300 mt-1">

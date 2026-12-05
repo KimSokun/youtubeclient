@@ -64,9 +64,13 @@ pub enum ArtworkStyleMode {
     #[default]
     Standard,
     Vinyl,
+    VinylSleeve,
     CdDisc,
     #[serde(rename = "floating_3d", alias = "floating3d")]
     Floating3d,
+    GlassPrism,
+    PolaroidFrame,
+    CassetteDeck,
     CinemaFocus,
 }
 
@@ -587,7 +591,17 @@ mod tests {
             assert_eq!(serde_json::to_string(&parsed)?, format!("\"{v}\""));
         }
 
-        for a in ["standard", "vinyl", "cd_disc", "floating_3d", "cinema_focus"] {
+        for a in [
+            "standard",
+            "vinyl",
+            "vinyl_sleeve",
+            "cd_disc",
+            "floating_3d",
+            "glass_prism",
+            "polaroid_frame",
+            "cassette_deck",
+            "cinema_focus",
+        ] {
             let parsed: ArtworkStyleMode = serde_json::from_str(&format!("\"{a}\""))?;
             assert_eq!(serde_json::to_string(&parsed)?, format!("\"{a}\""));
         }
