@@ -177,15 +177,17 @@ pub fn report_playback_snapshot(
     state: State<'_, AppState>,
     snapshot: PlaybackSnapshot,
 ) -> AppResult<()> {
-    let new_cover = state.update_playback(snapshot.clone())?;
-    let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "playback:state", &snapshot);
+    let update = state.update_playback(snapshot.clone())?;
+    if update.titlebar_changed {
+        let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "playback:state", &snapshot);
+    }
     sync_tray_tooltip(&app, &snapshot);
 
     if let Err(err) = sync_smtc_snapshot(&app, &snapshot) {
         eprintln!("[K2YouTube Music] SMTC sync warning: {err}");
     }
 
-    if let Some((generation, cover_url)) = new_cover {
+    if let Some((generation, cover_url)) = update.new_cover {
         let client = state.http_client();
         let cache = state.palette_cache();
         let app_handle = app.clone();

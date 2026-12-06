@@ -48,11 +48,12 @@ export function MusicVisualizer({
   volumeRef.current = volume;
   seedRef.current = hashSeed(trackSeed || "pulse-ytm");
 
+  const hasAudio = isPlaying && volume > 0;
   useEffect(() => {
-    if (isPlaying) {
+    if (hasAudio) {
       wakeLoopRef.current?.();
     }
-  }, [isPlaying]);
+  }, [hasAudio]);
 
   useEffect(() => {
     if (styleMode === "none") return;
@@ -67,6 +68,13 @@ export function MusicVisualizer({
     const peaks = new Float32Array(barCount);
     const haloCount = 72;
     const haloLevels = new Float32Array(haloCount);
+    const haloCos = new Float32Array(haloCount);
+    const haloSin = new Float32Array(haloCount);
+    for (let i = 0; i < haloCount; i++) {
+      const angle = (i / haloCount) * Math.PI * 2 - Math.PI / 2;
+      haloCos[i] = Math.cos(angle);
+      haloSin[i] = Math.sin(angle);
+    }
 
     const orbs: OrbParticle[] = Array.from({ length: 42 }, (_, i) => ({
       x: ((i * 97 + 13) % 100) / 100,
@@ -181,12 +189,13 @@ export function MusicVisualizer({
           const prev = haloLevels[i] ?? 0;
           const level = prev + (target - prev) * (playing ? 0.2 : 0.08);
           haloLevels[i] = level;
-          const angle = (i / haloCount) * Math.PI * 2 - Math.PI / 2;
+          const c = haloCos[i] ?? 1;
+          const s = haloSin[i] ?? 0;
           const len = 3 + level * maxBar;
-          const x1 = cx + Math.cos(angle) * baseRadius;
-          const y1 = cy + Math.sin(angle) * baseRadius;
-          const x2 = cx + Math.cos(angle) * (baseRadius + len);
-          const y2 = cy + Math.sin(angle) * (baseRadius + len);
+          const x1 = cx + c * baseRadius;
+          const y1 = cy + s * baseRadius;
+          const x2 = cx + c * (baseRadius + len);
+          const y2 = cy + s * (baseRadius + len);
 
           ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.28 + level * 0.65).toFixed(2)})`;
           ctx.beginPath();
@@ -199,8 +208,11 @@ export function MusicVisualizer({
         const barW = Math.max(2, (width - gap * (barCount + 1)) / barCount);
         const maxH = height * 0.78;
         const baseY = height - 2;
-        const barFill = auroraGrad ?? `rgba(${ar}, ${ag}, ${ab}, 0.8)`;
+        const radius = Math.min(barW * 0.5, 4);
 
+        // Pass 1: Update levels and batch all rounded bars into a single GPU draw call
+        ctx.fillStyle = auroraGrad ?? `rgba(${ar}, ${ag}, ${ab}, 0.8)`;
+        ctx.beginPath();
         for (let i = 0; i < barCount; i++) {
           const target =
             playing && volGain > 0
@@ -209,22 +221,19 @@ export function MusicVisualizer({
           const prev = levels[i] ?? 0;
           const level = prev + (target - prev) * (playing ? 0.22 : 0.09);
           levels[i] = level;
-          const peak = Math.max(level, (peaks[i] ?? 0) - 0.008);
-          peaks[i] = peak;
+          peaks[i] = Math.max(level, (peaks[i] ?? 0) - 0.008);
 
           const h = Math.max(2, level * maxH);
           const x = gap + i * (barW + gap);
-          const y = baseY - h;
-          const radius = Math.min(barW * 0.5, 4);
+          ctx.roundRect(x, baseY - h, barW, h, [radius, radius, 0, 0]);
+        }
+        ctx.fill();
 
-          ctx.fillStyle = barFill;
-          ctx.beginPath();
-          ctx.roundRect(x, y, barW, h, [radius, radius, 0, 0]);
-          ctx.fill();
-
-          // Luminous peak-hold cap
-          const peakY = baseY - Math.max(4, peak * maxH) - 3;
-          ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+        // Pass 2: Batch all luminous peak-hold caps under one fillStyle
+        ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+        for (let i = 0; i < barCount; i++) {
+          const x = gap + i * (barW + gap);
+          const peakY = baseY - Math.max(4, (peaks[i] ?? 0) * maxH) - 3;
           ctx.fillRect(x, peakY, barW, 2);
         }
       } else if (styleMode === "liquid_wave") {
@@ -315,31 +324,32 @@ export function MusicVisualizer({
           const prev = levels[c] ?? 0;
           const level = prev + (target - prev) * (playing ? 0.24 : 0.1);
           levels[c] = level;
-          const peak = Math.max(level, (peaks[c] ?? 0) - 0.01);
-          peaks[c] = peak;
+          peaks[c] = Math.max(level, (peaks[c] ?? 0) - 0.01);
+        }
 
-          const litRows = Math.round(level * rows);
-          const peakRow = Math.min(rows - 1, Math.floor(peak * rows));
-          const x = colGap + c * (colW + colGap);
+        // Batch LED segments by color tier (3 draw calls total instead of up to 504)
+        const tiers: Array<{ minRow: number; maxRow: number; color: string }> = [
+          { minRow: 0, maxRow: rows - 8, color: "rgba(52, 211, 153, 0.72)" },
+          { minRow: rows - 7, maxRow: rows - 4, color: "rgba(251, 191, 36, 0.78)" },
+          { minRow: rows - 3, maxRow: rows - 1, color: `rgba(${ar}, ${ag}, ${ab}, 0.90)` },
+        ];
 
-          for (let r = 0; r < rows; r++) {
-            const y = height - 4 - (r + 1) * (segH + rowGap);
-            const isLit = r < litRows;
-            const isPeak = r === peakRow && peak > 0.06;
-
-            if (!isLit && !isPeak) continue;
-
-            if (r >= rows - 3) {
-              ctx.fillStyle = `rgba(${ar}, ${ag}, ${ab}, ${isPeak ? "0.95" : "0.85"})`;
-            } else if (r >= rows - 7) {
-              ctx.fillStyle = "rgba(251, 191, 36, 0.78)";
-            } else {
-              ctx.fillStyle = "rgba(52, 211, 153, 0.72)";
+        for (const tier of tiers) {
+          ctx.fillStyle = tier.color;
+          ctx.beginPath();
+          for (let c = 0; c < cols; c++) {
+            const litRows = Math.round((levels[c] ?? 0) * rows);
+            const peakVal = peaks[c] ?? 0;
+            const peakRow = Math.min(rows - 1, Math.floor(peakVal * rows));
+            const x = colGap + c * (colW + colGap);
+            for (let r = tier.minRow; r <= tier.maxRow; r++) {
+              if (r < litRows || (r === peakRow && peakVal > 0.06)) {
+                const y = height - 4 - (r + 1) * (segH + rowGap);
+                ctx.roundRect(x, y, colW, segH, 1.5);
+              }
             }
-            ctx.beginPath();
-            ctx.roundRect(x, y, colW, segH, 1.5);
-            ctx.fill();
           }
+          ctx.fill();
         }
       }
 
@@ -347,7 +357,7 @@ export function MusicVisualizer({
         return;
       }
 
-      if (playing) {
+      if (playing && volGain > 0) {
         idleFrames = 0;
         rafId = window.requestAnimationFrame(draw);
       } else if (idleFrames < 32) {

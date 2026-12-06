@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -251,17 +252,18 @@ interface ArtworkShowcaseProps {
   getLivePositionMs: () => number;
 }
 
-function ArtworkShowcase({
-  artworkStyle,
-  visualizerStyle,
-  beatPulse,
-  playback,
-  palette,
-  trackSeed,
-  queueItems,
-  onSelectQueueItem,
-  getLivePositionMs,
-}: ArtworkShowcaseProps) {
+const ArtworkShowcase = memo(
+  function ArtworkShowcase({
+    artworkStyle,
+    visualizerStyle,
+    beatPulse,
+    playback,
+    palette,
+    trackSeed,
+    queueItems,
+    onSelectQueueItem,
+    getLivePositionMs,
+  }: ArtworkShowcaseProps) {
   const spinPlayState: CSSProperties = {
     animationPlayState: playback.is_playing ? "running" : "paused",
   };
@@ -984,7 +986,25 @@ function ArtworkShowcase({
       </div>
     </div>
   );
-}
+  },
+  (prev, next) =>
+    prev.artworkStyle === next.artworkStyle &&
+    prev.visualizerStyle === next.visualizerStyle &&
+    prev.beatPulse === next.beatPulse &&
+    prev.trackSeed === next.trackSeed &&
+    prev.queueItems === next.queueItems &&
+    prev.onSelectQueueItem === next.onSelectQueueItem &&
+    prev.getLivePositionMs === next.getLivePositionMs &&
+    prev.palette.accent_color === next.palette.accent_color &&
+    prev.palette.accent_glow === next.palette.accent_glow &&
+    prev.playback.title === next.playback.title &&
+    prev.playback.artist === next.playback.artist &&
+    prev.playback.album === next.playback.album &&
+    prev.playback.cover_url === next.playback.cover_url &&
+    prev.playback.is_playing === next.playback.is_playing &&
+    prev.playback.duration_ms === next.playback.duration_ms &&
+    prev.playback.volume === next.playback.volume,
+);
 
 export function LyricsOverlay({
   mode,
@@ -1023,6 +1043,26 @@ export function LyricsOverlay({
   const userScrollingUntilRef = useRef(0);
   const lastActiveIdxRef = useRef(-1);
   const preSwitchNativeLyricsRef = useRef("");
+  const queueSyncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (queueSyncTimerRef.current !== null) {
+        window.clearTimeout(queueSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSelectQueueItem = useCallback((idx: number) => {
+    playYtmQueueItem(idx);
+    if (queueSyncTimerRef.current !== null) {
+      window.clearTimeout(queueSyncTimerRef.current);
+    }
+    queueSyncTimerRef.current = window.setTimeout(() => {
+      queueSyncTimerRef.current = null;
+      setQueueItems(readYtmQueueItems());
+    }, 350);
+  }, []);
 
   durationRef.current = playback.duration_ms;
 
@@ -1074,7 +1114,16 @@ export function LyricsOverlay({
     setLiveMs(getLivePositionMs());
   }, [playback.position_ms, playback.is_playing, getLivePositionMs]);
 
-  // Throttled live playback clock (~30 FPS on Lyrics, ~4 FPS on Queue, 0 FPS when paused/hidden)
+  // Adaptive playback clock: 30 FPS only for active synced word-sweep styles, ~7 FPS for line-only
+  // synced styles, ~4 FPS for Queue / unsynced / instrumental, and 0 FPS when paused/hidden.
+  const hasSyncedLyrics = Boolean(lyrics?.synced && !lyrics.instrumental && lyrics.lines.length > 0);
+  const needsWordSweepClock =
+    rightTab === "lyrics" &&
+    hasSyncedLyrics &&
+    (config.lyrics.style === "apple_music" ||
+      config.lyrics.style === "karaoke_glow" ||
+      config.lyrics.style === "neon_wave");
+
   useEffect(() => {
     if (!playback.is_playing) {
       return undefined;
@@ -1082,7 +1131,11 @@ export function LyricsOverlay({
 
     let rafId = 0;
     let lastCommit = 0;
-    const minIntervalMs = rightTab === "lyrics" ? 33 : 240;
+    const minIntervalMs = needsWordSweepClock
+      ? 33
+      : rightTab === "lyrics" && hasSyncedLyrics
+        ? 140
+        : 250;
 
     const tick = (now: number) => {
       rafId = 0;
@@ -1120,7 +1173,7 @@ export function LyricsOverlay({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [playback.is_playing, rightTab, getLivePositionMs]);
+  }, [playback.is_playing, rightTab, hasSyncedLyrics, needsWordSweepClock, getLivePositionMs]);
 
   // Refresh live Up Next queue whenever Queue tab or 3D Carousel styles are active, or track changes
   useEffect(() => {
@@ -1302,16 +1355,20 @@ export function LyricsOverlay({
   const activeIndex = useMemo(() => {
     if (!lyrics || !lyrics.synced || lyrics.lines.length === 0) return -1;
     const t = effectiveMs + 140;
-    let idx = -1;
-    for (let i = 0; i < lyrics.lines.length; i++) {
-      const line = lyrics.lines[i];
+    let lo = 0;
+    let hi = lyrics.lines.length - 1;
+    let ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const line = lyrics.lines[mid];
       if (line && line.time_ms <= t) {
-        idx = i;
+        ans = mid;
+        lo = mid + 1;
       } else {
-        break;
+        hi = mid - 1;
       }
     }
-    return idx;
+    return ans;
   }, [lyrics, effectiveMs]);
 
   const scrollActiveLineIntoView = useCallback(
@@ -2076,10 +2133,7 @@ export function LyricsOverlay({
             palette={palette}
             trackSeed={trackId}
             queueItems={queueItems}
-            onSelectQueueItem={(idx) => {
-              playYtmQueueItem(idx);
-              window.setTimeout(() => setQueueItems(readYtmQueueItems()), 350);
-            }}
+            onSelectQueueItem={handleSelectQueueItem}
             getLivePositionMs={getLivePositionMs}
           />
         ) : isCinema ? (
@@ -2187,13 +2241,7 @@ export function LyricsOverlay({
                     key={`${item.index}-${item.title}`}
                     type="button"
                     aria-current={item.selected ? "true" : undefined}
-                    onClick={() => {
-                      playYtmQueueItem(item.index);
-                      window.setTimeout(
-                        () => setQueueItems(readYtmQueueItems()),
-                        350,
-                      );
-                    }}
+                    onClick={() => handleSelectQueueItem(item.index)}
                     className={`flex items-center gap-3 rounded-xl px-3 py-2 text-left active:scale-[0.99] transition-all cursor-pointer ${
                       item.selected
                         ? "bg-white/16 ring-1 ring-white/25"
@@ -2554,7 +2602,24 @@ export function LyricsOverlay({
           >
             <button
               type="button"
-              onClick={() => sendPlayback({ action: "previous" })}
+              onClick={() => {
+                if (
+                  isFull &&
+                  (config.appearance.artwork_style === "cover_flow" ||
+                    config.appearance.artwork_style === "orbit_carousel")
+                ) {
+                  const prevSlot = buildCoverFlowSlots(queueItems, {
+                    title: playback.title,
+                    artist: playback.artist,
+                    coverUrl: playback.cover_url,
+                  }).find((s) => s.offset === -1);
+                  if (prevSlot?.queueIndex != null) {
+                    handleSelectQueueItem(prevSlot.queueIndex);
+                    return;
+                  }
+                }
+                sendPlayback({ action: "previous" });
+              }}
               aria-label="Previous Track"
               title="Previous Track"
               className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 hover:bg-white/14 hover:text-white active:scale-95 transition-all cursor-pointer"
@@ -2578,7 +2643,24 @@ export function LyricsOverlay({
 
             <button
               type="button"
-              onClick={() => sendPlayback({ action: "next" })}
+              onClick={() => {
+                if (
+                  isFull &&
+                  (config.appearance.artwork_style === "cover_flow" ||
+                    config.appearance.artwork_style === "orbit_carousel")
+                ) {
+                  const nextSlot = buildCoverFlowSlots(queueItems, {
+                    title: playback.title,
+                    artist: playback.artist,
+                    coverUrl: playback.cover_url,
+                  }).find((s) => s.offset === 1);
+                  if (nextSlot?.queueIndex != null) {
+                    handleSelectQueueItem(nextSlot.queueIndex);
+                    return;
+                  }
+                }
+                sendPlayback({ action: "next" });
+              }}
               aria-label="Next Track"
               title="Next Track"
               className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 hover:bg-white/14 hover:text-white active:scale-95 transition-all cursor-pointer"

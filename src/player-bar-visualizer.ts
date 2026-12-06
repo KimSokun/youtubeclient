@@ -245,6 +245,7 @@ export class PlayerBarVisualizer {
         this.cachedBarGrad = grad;
       }
       ctx.fillStyle = this.cachedBarGrad;
+      ctx.beginPath();
 
       for (let i = 0; i < count; i++) {
         const target =
@@ -259,10 +260,9 @@ export class PlayerBarVisualizer {
         const bh = level * (h - 2);
         if (bh < 0.6) continue;
         const x = gap + i * (barW + gap);
-        ctx.beginPath();
         ctx.roundRect(x, h - bh, barW, bh, [2, 2, 0, 0]);
-        ctx.fill();
       }
+      ctx.fill();
     }
 
     if (!prefersReducedMotion() && ((playing && volGain > 0) || maxLevel > 0.015)) {

@@ -34,8 +34,8 @@ pub fn sync_tray_tooltip(app: &AppHandle, snapshot: &PlaybackSnapshot) {
                 artist
             )
         };
-        // Windows tray tooltips are capped at 127 UTF-16 chars; keep it clean & concise.
-        raw.chars().take(120).collect()
+        // Windows tray tooltips are capped at 127 UTF-16 code units; bound strictly by UTF-16 length.
+        truncate_utf16_units(&raw, 124)
     };
 
     let changed = {
@@ -125,4 +125,31 @@ pub fn init_system_tray(app: &AppHandle) -> AppResult<()> {
         .build(app)?;
 
     Ok(())
+}
+
+fn truncate_utf16_units(input: &str, max_units: usize) -> String {
+    let mut out = String::with_capacity(input.len().min(max_units * 2));
+    let mut units = 0usize;
+    for ch in input.chars() {
+        let ch_units = ch.len_utf16();
+        if units + ch_units > max_units {
+            break;
+        }
+        out.push(ch);
+        units += ch_units;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_tooltip_strictly_within_utf16_limit() {
+        let emojis = "🎵".repeat(80); // 160 UTF-16 code units
+        let truncated = truncate_utf16_units(&emojis, 124);
+        assert!(truncated.encode_utf16().count() <= 124);
+        assert_eq!(truncated.chars().count(), 62);
+    }
 }

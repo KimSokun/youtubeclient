@@ -34,9 +34,18 @@ export function DeviceConnectModal({
   const stableOnClose = useCallback(() => onClose(), [onClose]);
   useDialogA11y(dialogRef, stableOnClose);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadDevices = useCallback(async () => {
     setLoading(true);
     const list = await listAudioOutputDevices();
+    if (!mountedRef.current) return;
     setDevices(list);
     setLoading(false);
   }, []);

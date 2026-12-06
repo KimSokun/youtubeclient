@@ -177,7 +177,7 @@ async fn fetch_lrclib_exact_with_retry(
     for attempt in 0..2u8 {
         let resp = client
             .get("https://lrclib.net/api/get")
-            .header("User-Agent", "K2YouTubeMusic/0.2.11 (https://music.youtube.com)")
+            .header("User-Agent", "K2YouTubeMusic/0.2.12 (https://music.youtube.com)")
             .query(params)
             .timeout(Duration::from_secs(7))
             .send()
@@ -207,7 +207,7 @@ async fn search_lrclib(
     for attempt in 0..2u8 {
         let resp = client
             .get("https://lrclib.net/api/search")
-            .header("User-Agent", "K2YouTubeMusic/0.2.11 (https://music.youtube.com)")
+            .header("User-Agent", "K2YouTubeMusic/0.2.12 (https://music.youtube.com)")
             .query(&[("q", q)])
             .timeout(Duration::from_secs(7))
             .send()
@@ -384,8 +384,9 @@ fn score_lrclib_candidate(
 
     // 4. Artist match check (check both artist_name and track_name since YouTube-style entries often put artist in track_name)
     if !norm_query_artist.is_empty() {
-        let artist_exact = norm_cand_artist.contains(&norm_query_artist)
-            || norm_query_artist.contains(&norm_cand_artist)
+        let artist_exact = (!norm_cand_artist.is_empty()
+            && (norm_cand_artist.contains(&norm_query_artist)
+                || norm_query_artist.contains(&norm_cand_artist)))
             || norm_cand_title.contains(&norm_query_artist);
         if !artist_exact {
             let artist_tokens: Vec<&str> = norm_query_artist
@@ -717,6 +718,7 @@ fn parse_enhanced_words(content: &str, line_start_ms: u64) -> (String, Vec<WordT
     let mut plain = String::new();
     let mut cursor = content;
     let mut current_start = line_start_ms;
+    let mut found_word_timestamp = false;
 
     while let Some(open_idx) = cursor.find('<') {
         let before = &cursor[..open_idx];
@@ -727,13 +729,21 @@ fn parse_enhanced_words(content: &str, line_start_ms: u64) -> (String, Vec<WordT
 
         let after_open = &cursor[open_idx + 1..];
         let Some(close_idx) = after_open.find('>') else {
-            plain.push_str(&cursor[open_idx..]);
+            let tail = &cursor[open_idx..];
+            plain.push_str(tail);
+            segments.push((current_start, tail.to_string()));
+            cursor = "";
             break;
         };
 
         let tag = &after_open[..close_idx];
         if let Some(ms) = parse_lrc_timestamp(tag) {
+            found_word_timestamp = true;
             current_start = ms;
+        } else {
+            let literal = &cursor[open_idx..open_idx + 1 + close_idx + 1];
+            plain.push_str(literal);
+            segments.push((current_start, literal.to_string()));
         }
         cursor = &after_open[close_idx + 1..];
     }
@@ -743,13 +753,17 @@ fn parse_enhanced_words(content: &str, line_start_ms: u64) -> (String, Vec<WordT
         segments.push((current_start, cursor.to_string()));
     }
 
+    if !found_word_timestamp {
+        return (plain.trim().to_string(), Vec::new());
+    }
+
     let mut words = Vec::with_capacity(segments.len());
     for i in 0..segments.len() {
         let (start_ms, ref text) = segments[i];
         let end_ms = segments
             .get(i + 1)
-            .map(|(next_start, _)| (*next_start).max(start_ms + 120))
-            .unwrap_or(start_ms + 600);
+            .map(|(next_start, _)| (*next_start).max(start_ms.saturating_add(120)))
+            .unwrap_or(start_ms.saturating_add(600));
         words.push(WordTiming {
             start_ms,
             end_ms,
@@ -769,13 +783,21 @@ fn parse_lrc_timestamp(tag: &str) -> Option<u64> {
     };
     let seconds: u64 = sec_str.trim().parse().ok()?;
     let frac_clean = frac_str.trim();
+    if !frac_clean.is_ascii() {
+        return None;
+    }
     let millis: u64 = match frac_clean.len() {
         0 => 0,
-        1 => frac_clean.parse::<u64>().ok()? * 100,
-        2 => frac_clean.parse::<u64>().ok()? * 10,
-        _ => frac_clean[..3].parse::<u64>().ok()?,
+        1 => frac_clean.parse::<u64>().ok()?.saturating_mul(100),
+        2 => frac_clean.parse::<u64>().ok()?.saturating_mul(10),
+        _ => frac_clean.get(..3)?.parse::<u64>().ok()?,
     };
-    Some(minutes * 60_000 + seconds * 1_000 + millis)
+    Some(
+        minutes
+            .saturating_mul(60_000)
+            .saturating_add(seconds.saturating_mul(1_000))
+            .saturating_add(millis),
+    )
 }
 
 fn strip_bracketed_noise(input: &str, open: char, close: char) -> String {
@@ -905,7 +927,7 @@ pub fn save_json_atomic<T: Serialize>(path: &PathBuf, value: &T) -> AppResult<()
         .and_then(|n| n.to_str())
         .unwrap_or("cache");
     let tmp = path.with_file_name(format!("{file_name}.{seq}.tmp"));
-    let serialized = serde_json::to_string_pretty(value)?;
+    let serialized = serde_json::to_string(value)?;
     fs::write(&tmp, &serialized)?;
     if let Err(_err) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
@@ -1069,5 +1091,50 @@ mod tests {
         assert!(doc.synced);
         assert_eq!(doc.lines[0].time_ms, 9_560);
         assert_eq!(doc.lines[0].text, "I got my peaches out in Georgia");
+    }
+
+    #[test]
+    fn handles_non_ascii_lrc_timestamps_and_preserves_angle_brackets() {
+        // Must never panic on multi-byte UTF-8 inside timestamp fraction
+        let sample = "[00:01.ខ្មែរ]Bad tag\n[00:05.50]I <3> Khmer music\n[00:08.00]Still <3 here";
+        let parsed = parse_lrc(sample);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].text, "I <3> Khmer music");
+        assert!(parsed[0].words.is_empty());
+        assert_eq!(parsed[1].text, "Still <3 here");
+    }
+
+    #[test]
+    fn penalizes_empty_artist_candidate_over_matching_artist() {
+        let missing_artist = LrcLibResponse {
+            track_name: Some("Replay".to_string()),
+            artist_name: Some(String::new()),
+            instrumental: Some(false),
+            synced_lyrics: Some("[00:10.00]Wrong artistless entry".to_string()),
+            plain_lyrics: None,
+            duration: Some(183.0),
+        };
+        let matching_artist = LrcLibResponse {
+            track_name: Some("Replay".to_string()),
+            artist_name: Some("Iyaz".to_string()),
+            instrumental: Some(false),
+            synced_lyrics: Some("[00:10.00]Shawty's like a melody".to_string()),
+            plain_lyrics: None,
+            duration: Some(183.0),
+        };
+
+        let chosen = select_best_lrclib_candidate(
+            vec![missing_artist, matching_artist],
+            "Replay",
+            "Replay",
+            "Iyaz",
+            183_000,
+            "replay::iyaz",
+            "lrclib",
+        );
+        let Some(doc) = chosen else {
+            panic!("expected matching artist candidate");
+        };
+        assert_eq!(doc.lines[0].text, "Shawty's like a melody");
     }
 }

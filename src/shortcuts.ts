@@ -96,28 +96,38 @@ export function normalizeAccelerator(raw: string | null | undefined): string {
     .join("+");
 }
 
+const GLOBAL_MODIFIER_TOKENS = new Set([
+  "ctrl",
+  "control",
+  "alt",
+  "shift",
+  "super",
+  "cmd",
+  "meta",
+]);
+
 /**
  * Matches Rust's `is_safe_global_accelerator`: global Windows hotkeys must include a modifier
- * (`Ctrl`/`Alt`/`Shift`/`Super`) or be a dedicated Media / Function key (`Media*`, `F1`-`F24`)
- * so bare keys like `Space` or `M` never hijack typing in other Windows apps.
+ * (`Ctrl`/`Alt`/`Shift`/`Super`) plus a non-empty trigger key, or be a dedicated Media / Function
+ * key (`Media*`, `F1`-`F24`) so bare keys like `Space` or `M` never hijack typing in other Windows apps.
  */
 export function isSafeGlobalAccelerator(accelerator: string): boolean {
   const trimmed = accelerator.trim();
   if (!trimmed) return false;
   const lower = trimmed.toLowerCase();
   if (lower.includes("+")) {
-    return (
-      lower.startsWith("ctrl+") ||
-      lower.startsWith("control+") ||
-      lower.startsWith("alt+") ||
-      lower.startsWith("shift+") ||
-      lower.startsWith("super+") ||
-      lower.startsWith("cmd+") ||
-      lower.startsWith("meta+") ||
-      lower.includes("+ctrl+") ||
-      lower.includes("+alt+") ||
-      lower.includes("+shift+")
-    );
+    let hasModifier = false;
+    let hasKey = false;
+    for (const rawPart of lower.split("+")) {
+      const part = rawPart.trim();
+      if (!part) return false;
+      if (GLOBAL_MODIFIER_TOKENS.has(part)) {
+        hasModifier = true;
+      } else {
+        hasKey = true;
+      }
+    }
+    return hasModifier && hasKey;
   }
   if (lower.startsWith("media") || lower.startsWith("audiovolume")) {
     return true;

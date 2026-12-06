@@ -97,7 +97,7 @@ pub async fn extract_palette_from_url(
         return Ok(ThemePalette::default());
     }
 
-    let response = client
+    let mut response = client
         .get(parsed)
         .timeout(std::time::Duration::from_secs(6))
         .send()
@@ -110,9 +110,16 @@ pub async fn extract_palette_from_url(
         return Ok(ThemePalette::default());
     }
 
-    let bytes = response.bytes().await?;
-    if bytes.len() > MAX_ARTWORK_DOWNLOAD_BYTES {
-        return Ok(ThemePalette::default());
+    let initial_cap = response
+        .content_length()
+        .map(|l| (l as usize).min(MAX_ARTWORK_DOWNLOAD_BYTES))
+        .unwrap_or(64 * 1024);
+    let mut bytes = Vec::with_capacity(initial_cap);
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_ARTWORK_DOWNLOAD_BYTES {
+            return Ok(ThemePalette::default());
+        }
+        bytes.extend_from_slice(&chunk);
     }
 
     let owned_url = url.to_string();

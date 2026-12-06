@@ -69,6 +69,13 @@ impl Default for PlaybackSnapshot {
     }
 }
 
+/// Change summary produced by `AppState::update_playback` so callers only wake peer
+/// webviews or spawn palette fetches when relevant fields actually changed.
+pub struct PlaybackUpdate {
+    pub titlebar_changed: bool,
+    pub new_cover: Option<(u64, String)>,
+}
+
 /// Thread-safe backend application state managed by Tauri.
 /// Uses `RwLock` for low-contention concurrent reads and a dedicated save mutex to serialize
 /// disk config writes without ever blocking readers.
@@ -97,7 +104,7 @@ impl AppState {
     ) -> AppResult<Self> {
         // Tuned persistent connection pool with warm TLS reuse across LRCLIB, Translate & album art.
         let http_client = reqwest::Client::builder()
-            .user_agent("K2YouTubeMusic/0.2.11")
+            .user_agent("K2YouTubeMusic/0.2.12")
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(6)
@@ -216,10 +223,10 @@ impl AppState {
         Ok(())
     }
 
-    /// Updates playback snapshot and, if album artwork changed, advances the monotonic
-    /// `palette_generation` and returns `Some((generation, new_cover_url))` so stale
+    /// Updates playback snapshot, detects titlebar-visible changes (`title`/`artist`/`cover_url`/`is_playing`),
+    /// and if album artwork changed, advances the monotonic `palette_generation` so stale
     /// background palette tasks from skipped tracks can never overwrite the active track's colors.
-    pub fn update_playback(&self, snapshot: PlaybackSnapshot) -> AppResult<Option<(u64, String)>> {
+    pub fn update_playback(&self, snapshot: PlaybackSnapshot) -> AppResult<PlaybackUpdate> {
         let new_cover = {
             let mut last = self
                 .last_cover_url
@@ -238,8 +245,15 @@ impl AppState {
             .playback
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let titlebar_changed = guard.title != snapshot.title
+            || guard.artist != snapshot.artist
+            || guard.cover_url != snapshot.cover_url
+            || guard.is_playing != snapshot.is_playing;
         *guard = snapshot;
-        Ok(new_cover)
+        Ok(PlaybackUpdate {
+            titlebar_changed,
+            new_cover,
+        })
     }
 
     pub fn is_palette_generation_current(&self, generation: u64) -> bool {

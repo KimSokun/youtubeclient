@@ -33,12 +33,16 @@ fn now_epoch_ms() -> u64 {
 
 fn should_dispatch_debounced(slot: &AtomicU64) -> bool {
     let now = now_epoch_ms();
-    let prev = slot.load(Ordering::Acquire);
-    if now.saturating_sub(prev) < TRANSPORT_DEBOUNCE_MS {
-        return false;
+    let mut prev = slot.load(Ordering::Acquire);
+    loop {
+        if now.saturating_sub(prev) < TRANSPORT_DEBOUNCE_MS {
+            return false;
+        }
+        match slot.compare_exchange_weak(prev, now, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(actual) => prev = actual,
+        }
     }
-    slot.store(now, Ordering::Release);
-    true
 }
 
 /// Initializes Windows SMTC integration via `souvlaki` and attaches it to the main HWND.
@@ -260,9 +264,16 @@ pub fn sync_smtc_snapshot(app: &AppHandle, snapshot: &PlaybackSnapshot) -> AppRe
     })
 }
 
+fn is_global_modifier_token(token: &str) -> bool {
+    matches!(
+        token,
+        "ctrl" | "control" | "alt" | "shift" | "super" | "cmd" | "meta"
+    )
+}
+
 /// Ensures a system-wide global hotkey cannot hijack bare typing keys (such as `Space` or `M`)
 /// across other Windows apps. Global hotkeys must include a modifier (`Ctrl`/`Alt`/`Shift`/`Super`)
-/// or be a dedicated Media / Function key (`Media*`, `F1`–`F24`).
+/// plus a non-empty trigger key, or be a dedicated Media / Function key (`Media*`, `F1`–`F24`).
 fn is_safe_global_accelerator(accelerator: &str) -> bool {
     let trimmed = accelerator.trim();
     if trimmed.is_empty() {
@@ -270,16 +281,20 @@ fn is_safe_global_accelerator(accelerator: &str) -> bool {
     }
     let lower = trimmed.to_ascii_lowercase();
     if lower.contains('+') {
-        return lower.starts_with("ctrl+")
-            || lower.starts_with("control+")
-            || lower.starts_with("alt+")
-            || lower.starts_with("shift+")
-            || lower.starts_with("super+")
-            || lower.starts_with("cmd+")
-            || lower.starts_with("meta+")
-            || lower.contains("+ctrl+")
-            || lower.contains("+alt+")
-            || lower.contains("+shift+");
+        let mut has_modifier = false;
+        let mut has_key = false;
+        for raw_part in lower.split('+') {
+            let part = raw_part.trim();
+            if part.is_empty() {
+                return false;
+            }
+            if is_global_modifier_token(part) {
+                has_modifier = true;
+            } else {
+                has_key = true;
+            }
+        }
+        return has_modifier && has_key;
     }
     if lower.starts_with("media") || lower.starts_with("audiovolume") {
         return true;
@@ -402,10 +417,13 @@ mod tests {
         assert!(!is_safe_global_accelerator("Space"));
         assert!(!is_safe_global_accelerator("M"));
         assert!(!is_safe_global_accelerator("ArrowRight"));
+        assert!(!is_safe_global_accelerator("Ctrl+"));
+        assert!(!is_safe_global_accelerator("Ctrl+Alt"));
         assert!(is_safe_global_accelerator("MediaPlayPause"));
         assert!(is_safe_global_accelerator("MediaTrackNext"));
         assert!(is_safe_global_accelerator("F9"));
         assert!(is_safe_global_accelerator("Ctrl+Shift+L"));
         assert!(is_safe_global_accelerator("Alt+Space"));
+        assert!(is_safe_global_accelerator("Space+Super+K"));
     }
 }

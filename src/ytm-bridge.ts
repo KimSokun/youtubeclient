@@ -131,14 +131,35 @@ export interface YtmQueueItem {
   selected: boolean;
 }
 
+function queryActiveQueueNodes(): HTMLElement[] {
+  const scoped = document.querySelectorAll<HTMLElement>(
+    "ytmusic-player-queue #contents > ytmusic-player-queue-item, ytmusic-player-queue #automix-contents > ytmusic-player-queue-item",
+  );
+  const rawList =
+    scoped.length > 0
+      ? scoped
+      : document.querySelectorAll<HTMLElement>("ytmusic-player-queue-item");
+
+  const visible: HTMLElement[] = [];
+  rawList.forEach((node) => {
+    if (
+      node.hidden ||
+      node.style.display === "none" ||
+      node.closest("[hidden]")
+    ) {
+      return;
+    }
+    visible.push(node);
+  });
+  return visible;
+}
+
 /**
  * Reads YouTube Music's live Up Next queue from the DOM (`ytmusic-player-queue-item`)
  * so the full-screen ambient player can toggle seamlessly between Lyrics and Queue like `ytm-rs`.
  */
 export function readYtmQueueItems(): YtmQueueItem[] {
-  const nodes = document.querySelectorAll<HTMLElement>(
-    "ytmusic-player-queue-item",
-  );
+  const nodes = queryActiveQueueNodes();
   const items: YtmQueueItem[] = [];
   nodes.forEach((node, index) => {
     const title = (
@@ -177,12 +198,11 @@ export function readYtmQueueItems(): YtmQueueItem[] {
 }
 
 /**
- * Plays a specific track from YouTube Music's Up Next queue directly.
+ * Plays a specific track from YouTube Music's Up Next queue directly using the exact same
+ * visible-node index ordering produced by `readYtmQueueItems()`.
  */
 export function playYtmQueueItem(index: number): boolean {
-  const nodes = document.querySelectorAll<HTMLElement>(
-    "ytmusic-player-queue-item",
-  );
+  const nodes = queryActiveQueueNodes();
   const target = nodes[index];
   if (!target) return false;
   const playBtn = target.querySelector<HTMLElement>(

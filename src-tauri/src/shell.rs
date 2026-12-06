@@ -43,8 +43,8 @@ const WEBVIEW2_OPT_ARGS: &str = concat!(
 );
 
 /// Creates the frameless Windows 11 shell window with two strictly non-overlapping child WebViews:
-/// - `titlebar` at `(0, 0, w, 44)` (local zero-React HTML/TS chrome)
-/// - `ytm` at `(0, 44, w, h - 44)` (untouched YouTube Music viewport — zero UI overlap)
+/// - `titlebar` at `(0, 0, w, 40)` (local zero-React HTML/TS chrome)
+/// - `ytm` at `(0, 40, w, h - 40)` (untouched YouTube Music viewport — zero UI overlap)
 pub fn create_native_shell(app: &AppHandle, config: &AppConfig) -> AppResult<Window> {
     let win_cfg = app.config().app.windows.first();
     let width = win_cfg.map(|c| c.width).unwrap_or(1200.0);
@@ -398,7 +398,7 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
     let script = match action {
         PlaybackAction::PlayPause => r#"
             (() => {
-              const btn = document.querySelector('#play-pause-button');
+              const btn = document.querySelector('ytmusic-player-bar #play-pause-button, #play-pause-button');
               if (btn) { btn.click(); return; }
               const video = document.querySelector('video');
               if (video) { video.paused ? void video.play() : video.pause(); }
@@ -409,7 +409,7 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
             (() => {
               const video = document.querySelector('video');
               if (video && video.paused) {
-                const btn = document.querySelector('#play-pause-button');
+                const btn = document.querySelector('ytmusic-player-bar #play-pause-button, #play-pause-button');
                 if (btn) btn.click();
                 else void video.play();
               }
@@ -420,7 +420,7 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
             (() => {
               const video = document.querySelector('video');
               if (video && !video.paused) {
-                const btn = document.querySelector('#play-pause-button');
+                const btn = document.querySelector('ytmusic-player-bar #play-pause-button, #play-pause-button');
                 if (btn) btn.click();
                 else video.pause();
               }
@@ -436,14 +436,14 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
         .to_string(),
         PlaybackAction::Next => r#"
             (() => {
-              const btn = document.querySelector('.next-button, ytmusic-player-bar [aria-label*="Next"]');
+              const btn = document.querySelector('ytmusic-player-bar .next-button, ytmusic-player-bar [aria-label*="Next"]');
               if (btn) btn.click();
             })();
         "#
         .to_string(),
         PlaybackAction::Previous => r#"
             (() => {
-              const btn = document.querySelector('.previous-button, ytmusic-player-bar [aria-label*="Previous"]');
+              const btn = document.querySelector('ytmusic-player-bar .previous-button, ytmusic-player-bar [aria-label*="Previous"]');
               if (btn) btn.click();
             })();
         "#
@@ -469,6 +469,9 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
             "#
         ),
         PlaybackAction::SetVolume(vol) => {
+            if !vol.is_finite() {
+                return Ok(());
+            }
             let clamped = vol.clamp(0.0, 1.0);
             let pct = (clamped * 100.0).round() as u32;
             format!(
@@ -488,6 +491,9 @@ pub fn dispatch_playback_action(app: &AppHandle, action: PlaybackAction) -> AppR
             )
         }
         PlaybackAction::AdjustVolume(delta) => {
+            if !delta.is_finite() {
+                return Ok(());
+            }
             let safe_delta = delta.clamp(-1.0, 1.0);
             format!(
                 r#"

@@ -46,10 +46,13 @@ test("isSafeGlobalAccelerator matches Rust backend rules cleanly", () => {
   assert.equal(isSafeGlobalAccelerator(""), false);
   assert.equal(isSafeGlobalAccelerator("Space"), false);
   assert.equal(isSafeGlobalAccelerator("M"), false);
+  assert.equal(isSafeGlobalAccelerator("Ctrl+"), false);
+  assert.equal(isSafeGlobalAccelerator("Ctrl+Alt"), false);
   assert.equal(isSafeGlobalAccelerator("Ctrl+Shift+L"), true);
   assert.equal(isSafeGlobalAccelerator("MediaPlayPause"), true);
   assert.equal(isSafeGlobalAccelerator("F9"), true);
   assert.equal(isSafeGlobalAccelerator("Space+Ctrl+K"), true);
+  assert.equal(isSafeGlobalAccelerator("Space+Super+K"), true);
 });
 
 test("formatKeyEventToAccelerator handles Khmer zero-width space and physical key codes", () => {

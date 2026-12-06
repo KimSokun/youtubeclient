@@ -430,10 +430,18 @@ export function SettingsModal({
   }, [config.appearance.custom_css]);
 
   useEffect(() => {
+    let cancelled = false;
     void invoke<AccountInfo>("get_account_info")
-      .then(setAccountInfo)
+      .then((info) => {
+        if (!cancelled) setAccountInfo(info);
+      })
       .catch(() => {});
-    void listAudioOutputDevices().then(setAudioDevices);
+    void listAudioOutputDevices().then((list) => {
+      if (!cancelled) setAudioDevices(list);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const commitCssIfDirty = () => {
@@ -759,7 +767,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between text-xs font-semibold text-white/90">
               <span>K2YouTube Music</span>
               <span className="text-[11px] font-normal text-zinc-300">
-                v0.2.11
+                v0.2.12
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-zinc-300">
@@ -1855,7 +1863,7 @@ export function SettingsModal({
                     <div className="text-sm font-semibold text-white">
                       K2YouTube Music{" "}
                       <span className="ml-1.5 rounded-full bg-white/14 px-2 py-0.5 text-[11px] font-medium text-white/90">
-                        v0.2.11
+                        v0.2.12
                       </span>
                     </div>
                     <p className="text-xs text-zinc-300 mt-1">
