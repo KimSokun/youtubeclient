@@ -349,3 +349,54 @@ test("extractQueueCoverUrlFromPolymer and extractPolymerQueueEntries unwrap Song
     1,
   );
 });
+
+test("Cover Flow and Orbit 3D wrap circularly at startup (index 0) without duplicating center on small queues", () => {
+  const five = [
+    { index: 0, title: "Track 1", artist: "A", coverUrl: "u0", selected: true },
+    { index: 1, title: "Track 2", artist: "A", coverUrl: "u1", selected: false },
+    { index: 2, title: "Track 3", artist: "A", coverUrl: "u2", selected: false },
+    { index: 3, title: "Track 4", artist: "A", coverUrl: "u3", selected: false },
+    { index: 4, title: "Track 5", artist: "A", coverUrl: "u4", selected: false },
+  ];
+  const startupSlots = buildCoverFlowSlots(five, {
+    title: "Track 1",
+    artist: "A",
+    coverUrl: "hi0",
+  });
+  assert.deepEqual(
+    startupSlots.map((s) => [s.offset, s.queueIndex, s.title]),
+    [
+      [-2, 3, "Track 4"],
+      [-1, 4, "Track 5"],
+      [0, 0, "Track 1"],
+      [1, 1, "Track 2"],
+      [2, 2, "Track 3"],
+    ],
+  );
+
+  const startupOrbit = buildOrbitCarouselNodes(five, {
+    title: "Track 1",
+    artist: "A",
+    coverUrl: "hi0",
+  });
+  assert.equal(startupOrbit.find((n) => n.ringOffset === -1)?.queueIndex, 4);
+  assert.equal(startupOrbit.find((n) => n.ringOffset === -2)?.queueIndex, 3);
+
+  // Small 3-track queue: -1 wraps to Track 3, +1 goes to Track 2, outer ±2 stay empty (no duplicates)
+  const three = five.slice(0, 3);
+  const smallSlots = buildCoverFlowSlots(three, {
+    title: "Track 1",
+    artist: "A",
+    coverUrl: "hi0",
+  });
+  assert.deepEqual(
+    smallSlots.map((s) => [s.offset, s.queueIndex]),
+    [
+      [-2, null],
+      [-1, 2],
+      [0, 0],
+      [1, 1],
+      [2, null],
+    ],
+  );
+});

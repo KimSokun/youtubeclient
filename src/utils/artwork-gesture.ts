@@ -170,8 +170,32 @@ export function findQueueCenter(
 }
 
 /**
+ * Resolves a circular queue neighbor around `centerPos` so even at startup (track index 0)
+ * left wings (`-1`, `-2`) wrap cleanly to the end of the Up Next queue and moving left works
+ * immediately without ever duplicating the active center card or an inner neighbor on small queues.
+ */
+function resolveCarouselNeighbor(
+  queue: readonly CoverFlowQueueEntry[],
+  centerPos: number,
+  offset: number,
+): CoverFlowQueueEntry | undefined {
+  const len = queue.length;
+  if (centerPos < 0 || len <= 1 || offset === 0) {
+    return undefined;
+  }
+  const absOff = Math.abs(offset);
+  if (absOff >= 2) {
+    if (len < 4) return undefined;
+    if (len === 4 && offset < 0) return undefined;
+  }
+  const idx = (((centerPos + offset) % len) + len) % len;
+  if (idx === centerPos) return undefined;
+  return queue[idx];
+}
+
+/**
  * Resolves the 5-card 3D Cover Flow window (`-2, -1, 0, +1, +2`) centered on the
- * currently playing track in YouTube Music's queue, leaving empty edges as frosted silhouettes.
+ * currently playing track in YouTube Music's queue, wrapping circularly when at the start/end.
  */
 export function buildCoverFlowSlots(
   queue: readonly CoverFlowQueueEntry[],
@@ -191,8 +215,7 @@ export function buildCoverFlowSlots(
       };
     }
 
-    const neighbor: CoverFlowQueueEntry | undefined =
-      centerPos >= 0 ? queue[centerPos + offset] : undefined;
+    const neighbor = resolveCarouselNeighbor(queue, centerPos, offset);
 
     if (!neighbor) {
       return {
@@ -307,8 +330,7 @@ export function buildOrbitCarouselNodes(
       artist = playback.artist || centerItem?.artist || "";
       coverUrl = playback.coverUrl ?? centerItem?.coverUrl ?? null;
     } else {
-      const neighbor =
-        centerPos >= 0 ? queue[centerPos + ringOffset] : undefined;
+      const neighbor = resolveCarouselNeighbor(queue, centerPos, ringOffset);
       if (neighbor) {
         queueIndex = neighbor.index;
         title = neighbor.title;

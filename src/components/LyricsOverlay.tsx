@@ -271,17 +271,13 @@ const ArtworkShowcase = memo(
   };
   const showHalo = visualizerStyle === "radial_halo";
 
-  // In carousel modes, Next/Previous must play exactly the neighbor album shown on screen
-  // (YouTube's generic "next" can differ when Autoplay/Automix or shuffle reorders the queue).
-  const isCarouselMode =
-    artworkStyle === "cover_flow" || artworkStyle === "orbit_carousel";
-  const neighborSlots = isCarouselMode
-    ? buildCoverFlowSlots(queueItems, {
-        title: playback.title,
-        artist: playback.artist,
-        coverUrl: playback.cover_url,
-      })
-    : [];
+  // Always resolve circular queue neighbors so Next/Previous plays the exact neighbor shown
+  // and moving left works immediately even on the first track at startup (`index = 0`).
+  const neighborSlots = buildCoverFlowSlots(queueItems, {
+    title: playback.title,
+    artist: playback.artist,
+    coverUrl: playback.cover_url,
+  });
   const prevQueueIndex =
     neighborSlots.find((s) => s.offset === -1)?.queueIndex ?? null;
   const nextQueueIndex =
@@ -1284,7 +1280,23 @@ export function LyricsOverlay({
 
   const isFull = mode === "lyrics_full";
   useDialogA11y(overlayRef, undefined, false, isFull);
-  const compactSwipe = useArtworkSwipeGesture(triggerTrackDirection);
+
+  const handleQueueAwareTrackSwitch = useCallback(
+    (direction: "previous" | "next") => {
+      const targetOffset = direction === "next" ? 1 : -1;
+      const targetSlot = buildCoverFlowSlots(queueItems, {
+        title: playback.title,
+        artist: playback.artist,
+        coverUrl: playback.cover_url,
+      }).find((s) => s.offset === targetOffset);
+      if (targetSlot?.queueIndex != null && handleSelectQueueItem(targetSlot.queueIndex)) {
+        return;
+      }
+      triggerTrackDirection(direction);
+    },
+    [queueItems, playback.title, playback.artist, playback.cover_url, handleSelectQueueItem],
+  );
+  const compactSwipe = useArtworkSwipeGesture(handleQueueAwareTrackSwitch);
 
   const trackId = `${playback.title.trim()}::${playback.artist.trim()}::${playback.album.trim()}`;
 
@@ -1391,17 +1403,10 @@ export function LyricsOverlay({
     };
   }, [playback.is_playing, rightTab, hasSyncedLyrics, needsWordSweepClock, getLivePositionMs]);
 
-  // Refresh live Up Next queue whenever Queue tab, Split View, or 3D Carousel styles are active.
-  // Deduplicates via `areQueueItemsEqual` so ArtworkShowcase never re-renders unnecessarily, and
-  // performs a fast 450ms follow-up sync after track switches while YouTube Music updates `selected`.
+  // Keep live Up Next queue synced across all Lyrics overlay modes (Full, Split, Queue) so
+  // circular left/right track switching and 3D carousels work immediately from startup.
+  // Deduplicates via `areQueueItemsEqual` and runs a fast 450ms follow-up after track switches.
   useEffect(() => {
-    const needQueue =
-      rightTab === "queue" ||
-      mode === "lyrics_split" ||
-      (isFull &&
-        (config.appearance.artwork_style === "cover_flow" ||
-          config.appearance.artwork_style === "orbit_carousel"));
-    if (!needQueue) return;
     syncQueueNow();
     const fastSync = window.setTimeout(syncQueueNow, 450);
     const timer = window.setInterval(syncQueueNow, 1800);
@@ -1409,7 +1414,7 @@ export function LyricsOverlay({
       window.clearTimeout(fastSync);
       window.clearInterval(timer);
     };
-  }, [rightTab, mode, isFull, config.appearance.artwork_style, trackId, syncQueueNow]);
+  }, [rightTab, mode, config.appearance.artwork_style, trackId, syncQueueNow]);
 
   const runLyricsFetch = useCallback(
     (
@@ -2824,24 +2829,7 @@ export function LyricsOverlay({
           >
             <button
               type="button"
-              onClick={() => {
-                if (
-                  isFull &&
-                  (config.appearance.artwork_style === "cover_flow" ||
-                    config.appearance.artwork_style === "orbit_carousel")
-                ) {
-                  const prevSlot = buildCoverFlowSlots(queueItems, {
-                    title: playback.title,
-                    artist: playback.artist,
-                    coverUrl: playback.cover_url,
-                  }).find((s) => s.offset === -1);
-                  if (prevSlot?.queueIndex != null) {
-                    handleSelectQueueItem(prevSlot.queueIndex);
-                    return;
-                  }
-                }
-                sendPlayback({ action: "previous" });
-              }}
+              onClick={() => handleQueueAwareTrackSwitch("previous")}
               aria-label="Previous Track"
               title="Previous Track"
               className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 hover:bg-white/14 hover:text-white active:scale-95 transition-all cursor-pointer"
@@ -2865,24 +2853,7 @@ export function LyricsOverlay({
 
             <button
               type="button"
-              onClick={() => {
-                if (
-                  isFull &&
-                  (config.appearance.artwork_style === "cover_flow" ||
-                    config.appearance.artwork_style === "orbit_carousel")
-                ) {
-                  const nextSlot = buildCoverFlowSlots(queueItems, {
-                    title: playback.title,
-                    artist: playback.artist,
-                    coverUrl: playback.cover_url,
-                  }).find((s) => s.offset === 1);
-                  if (nextSlot?.queueIndex != null) {
-                    handleSelectQueueItem(nextSlot.queueIndex);
-                    return;
-                  }
-                }
-                sendPlayback({ action: "next" });
-              }}
+              onClick={() => handleQueueAwareTrackSwitch("next")}
               aria-label="Next Track"
               title="Next Track"
               className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 hover:bg-white/14 hover:text-white active:scale-95 transition-all cursor-pointer"

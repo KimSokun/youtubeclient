@@ -1,6 +1,6 @@
 [package]
 name = "k2youtube_music"
-version = "0.2.14"
+version = "0.2.15"
 description = "K2YouTube Music — Ultra-lightweight YouTube Music desktop client for Windows (Developed by Kun)"
 authors = ["Kun"]
 edition = "2024"
