@@ -104,7 +104,7 @@ impl AppState {
     ) -> AppResult<Self> {
         // Tuned persistent connection pool with warm TLS reuse across LRCLIB, Translate & album art.
         let http_client = reqwest::Client::builder()
-            .user_agent("K2YouTubeMusic/0.2.13")
+            .user_agent(concat!("K2YouTubeMusic/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(6)
@@ -226,7 +226,13 @@ impl AppState {
     /// Updates playback snapshot, detects titlebar-visible changes (`title`/`artist`/`cover_url`/`is_playing`),
     /// and if album artwork changed, advances the monotonic `palette_generation` so stale
     /// background palette tasks from skipped tracks can never overwrite the active track's colors.
-    pub fn update_playback(&self, snapshot: PlaybackSnapshot) -> AppResult<PlaybackUpdate> {
+    pub fn update_playback(&self, mut snapshot: PlaybackSnapshot) -> AppResult<PlaybackUpdate> {
+        snapshot.volume = if snapshot.volume.is_finite() {
+            snapshot.volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+
         let new_cover = {
             let mut last = self
                 .last_cover_url

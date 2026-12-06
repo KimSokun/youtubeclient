@@ -172,7 +172,7 @@ pub fn get_playback_snapshot(state: State<'_, AppState>) -> PlaybackSnapshot {
 }
 
 #[tauri::command]
-pub fn report_playback_snapshot(
+pub async fn report_playback_snapshot(
     app: AppHandle,
     state: State<'_, AppState>,
     snapshot: PlaybackSnapshot,
@@ -181,11 +181,20 @@ pub fn report_playback_snapshot(
     if update.titlebar_changed {
         let _ = app.emit_to(TITLEBAR_WEBVIEW_LABEL, "playback:state", &snapshot);
     }
-    sync_tray_tooltip(&app, &snapshot);
 
-    if let Err(err) = sync_smtc_snapshot(&app, &snapshot) {
-        eprintln!("[K2YouTube Music] SMTC sync warning: {err}");
-    }
+    // Offload Win32 tray tooltip & WinRT SMTC COM synchronization off the UI/async reactor.
+    // Reads the latest authoritative snapshot from AppState inside the worker so rapid track
+    // switches can never apply an older snapshot out of order.
+    let app_sync = app.clone();
+    drop(tokio::task::spawn_blocking(move || {
+        if let Some(st) = app_sync.try_state::<AppState>() {
+            let latest = st.playback_snapshot();
+            sync_tray_tooltip(&app_sync, &latest);
+            if let Err(err) = sync_smtc_snapshot(&app_sync, &latest) {
+                eprintln!("[K2YouTube Music] SMTC sync warning: {err}");
+            }
+        }
+    }));
 
     if let Some((generation, cover_url)) = update.new_cover {
         let client = state.http_client();
@@ -228,15 +237,15 @@ pub async fn save_custom_background(
 ) -> AppResult<()> {
     let store = state.config_store();
     let emit_needed = webview.label() != YTM_WEBVIEW_LABEL;
-    let image_for_disk = image_source.clone();
+    let image_for_emit = emit_needed.then(|| image_source.clone());
 
-    tokio::task::spawn_blocking(move || store.save_custom_background(&image_for_disk))
+    tokio::task::spawn_blocking(move || store.save_custom_background(&image_source))
         .await
         .map_err(|e| AppError::Config(format!("Background save worker interrupted: {e}")))??;
 
-    // Avoid serializing multi-megabyte data URLs back into the caller or unused titlebar webview
-    if emit_needed {
-        let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", &image_source);
+    // Avoid serializing or cloning multi-megabyte data URLs when saving directly from the `ytm` webview
+    if let Some(payload) = image_for_emit {
+        let _ = app.emit_to(YTM_WEBVIEW_LABEL, "theme:custom_bg", &payload);
     }
     Ok(())
 }

@@ -1,44 +1,45 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AudioOutputDevice, PlaybackSnapshot } from "./types/ipc";
+import {
+  extractPolymerQueueEntries,
+  extractQueueCoverUrlFromPolymer,
+  extractVideoIdFromHref,
+  isHiddenWithinQueue,
+  readPolymerText,
+  unwrapPolymerQueueRenderer,
+  upgradeArtworkUrl,
+  type PolymerThumbnailEntry,
+  type YtmQueueItem,
+} from "./utils/ytm-queue";
+
+export type { YtmQueueItem };
 
 type SnapshotListener = (snapshot: PlaybackSnapshot) => void;
 
-/**
- * Upgrades YouTube Music thumbnail URLs (`=w60-h60` / `=w120-h120`) to crisp target size,
- * while filtering out 1x1 `data:image/gif` lazy-load placeholders.
- */
-function upgradeArtworkUrl(
-  raw: string | null | undefined,
-  size = 544,
-): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (
-    !trimmed ||
-    trimmed.startsWith("data:") ||
-    trimmed.startsWith("about:") ||
-    trimmed.startsWith("blob:")
-  ) {
-    return null;
-  }
-  if (trimmed.includes("googleusercontent.com")) {
-    return trimmed.replace(/=w\d+-h\d+[^&]*/i, `=w${size}-h${size}-l90-rj`);
-  }
-  return trimmed;
-}
-
-type PolymerThumbnailEntry = { url?: string };
-type PolymerQueueItemData = {
-  videoId?: string;
+type PolymerQueueElement = HTMLElement & {
+  data?: unknown;
+  __data?: { data?: unknown; thumbnail?: { thumbnails?: PolymerThumbnailEntry[] } };
   thumbnail?: { thumbnails?: PolymerThumbnailEntry[] };
-  playlistPanelVideoRenderer?: {
-    videoId?: string;
-    thumbnail?: { thumbnails?: PolymerThumbnailEntry[] };
+};
+
+type PolymerQueueContainer = HTMLElement & {
+  data?: { contents?: unknown[] };
+  __data?: { data?: { contents?: unknown[] } };
+  queue?: {
+    getItems?: () => unknown[];
+    selectItem?: (index: number) => void;
+    playItem?: (index: number) => void;
+    playPanelItem?: (index: number) => void;
+    store?: {
+      getState?: () => { queue?: { items?: unknown[] } };
+    };
   };
 };
-type PolymerQueueElement = HTMLElement & {
-  data?: PolymerQueueItemData;
-  __data?: { data?: PolymerQueueItemData };
+
+type PolymerAppElement = HTMLElement & {
+  store?: {
+    getState?: () => { queue?: { items?: unknown[] } };
+  };
 };
 
 function readQueueItemCoverUrl(node: PolymerQueueElement): string | null {
@@ -46,19 +47,33 @@ function readQueueItemCoverUrl(node: PolymerQueueElement): string | null {
   const fromDom = upgradeArtworkUrl(img?.currentSrc || img?.src, 320);
   if (fromDom) return fromDom;
 
-  const data = node.data ?? node.__data?.data;
-  const thumbs =
-    data?.thumbnail?.thumbnails ??
-    data?.playlistPanelVideoRenderer?.thumbnail?.thumbnails;
-  if (Array.isArray(thumbs) && thumbs.length > 0) {
-    const rawThumb = thumbs[thumbs.length - 1]?.url;
-    const upgraded = upgradeArtworkUrl(rawThumb, 320);
-    if (upgraded) return upgraded;
+  const fromNodeData =
+    extractQueueCoverUrlFromPolymer(node.data, 320) ??
+    extractQueueCoverUrlFromPolymer(node.__data?.data, 320);
+  if (fromNodeData) return fromNodeData;
+
+  const thumbHost = node.querySelector<PolymerQueueElement>(
+    "yt-img-shadow, ytmusic-thumbnail-renderer",
+  );
+  if (thumbHost) {
+    const hostThumbs =
+      thumbHost.thumbnail?.thumbnails ?? thumbHost.__data?.thumbnail?.thumbnails;
+    if (Array.isArray(hostThumbs)) {
+      for (let i = hostThumbs.length - 1; i >= 0; i--) {
+        const upgraded = upgradeArtworkUrl(hostThumbs[i]?.url, 320);
+        if (upgraded) return upgraded;
+      }
+    }
+    const fromHostData =
+      extractQueueCoverUrlFromPolymer(thumbHost.data, 320) ??
+      extractQueueCoverUrlFromPolymer(thumbHost.__data?.data, 320);
+    if (fromHostData) return fromHostData;
   }
 
-  const videoId = data?.videoId ?? data?.playlistPanelVideoRenderer?.videoId;
-  if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
-    return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const link = node.querySelector<HTMLAnchorElement>("a[href*='v=']");
+  const hrefVideoId = extractVideoIdFromHref(link?.getAttribute("href") ?? link?.href);
+  if (hrefVideoId) {
+    return `https://i.ytimg.com/vi/${hrefVideoId}/hqdefault.jpg`;
   }
   return null;
 }
@@ -122,60 +137,100 @@ function readDomMetadata(): {
   };
 }
 
-export interface YtmQueueItem {
-  index: number;
-  title: string;
-  artist: string;
-  duration: string;
-  coverUrl: string | null;
-  selected: boolean;
-}
-
 function queryActiveQueueNodes(): HTMLElement[] {
-  const scoped = document.querySelectorAll<HTMLElement>(
-    "ytmusic-player-queue #contents > ytmusic-player-queue-item, ytmusic-player-queue #automix-contents > ytmusic-player-queue-item",
-  );
+  const queueRoot = document.querySelector<HTMLElement>("ytmusic-player-queue");
+  const scoped = queueRoot
+    ? queueRoot.querySelectorAll<HTMLElement>(
+        "#contents ytmusic-player-queue-item, #automix-contents ytmusic-player-queue-item",
+      )
+    : document.querySelectorAll<HTMLElement>(
+        "ytmusic-player-queue #contents ytmusic-player-queue-item, ytmusic-player-queue #automix-contents ytmusic-player-queue-item",
+      );
   const rawList =
     scoped.length > 0
       ? scoped
-      : document.querySelectorAll<HTMLElement>("ytmusic-player-queue-item");
+      : queueRoot
+        ? queueRoot.querySelectorAll<HTMLElement>("ytmusic-player-queue-item")
+        : document.querySelectorAll<HTMLElement>("ytmusic-player-queue-item");
 
   const visible: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
   rawList.forEach((node) => {
-    if (
-      node.hidden ||
-      node.style.display === "none" ||
-      node.closest("[hidden]")
-    ) {
+    if (seen.has(node) || isHiddenWithinQueue(node, queueRoot)) {
       return;
     }
+    seen.add(node);
     visible.push(node);
   });
   return visible;
 }
 
+function readQueueItemsFromPolymerStore(): YtmQueueItem[] {
+  try {
+    const queueEl = document.querySelector<PolymerQueueContainer>(
+      "ytmusic-player-queue",
+    );
+    const appEl = document.querySelector<PolymerAppElement>("ytmusic-app");
+    const candidates: Array<unknown[] | undefined> = [
+      queueEl?.queue?.store?.getState?.()?.queue?.items,
+      queueEl?.queue?.getItems?.(),
+      queueEl?.data?.contents,
+      queueEl?.__data?.data?.contents,
+      appEl?.store?.getState?.()?.queue?.items,
+    ];
+    for (const list of candidates) {
+      if (Array.isArray(list) && list.length > 0) {
+        const parsed = extractPolymerQueueEntries(list, 320);
+        if (parsed.length > 0) {
+          return parsed;
+        }
+      }
+    }
+  } catch {
+    // Ignore restricted/internal Polymer store shape changes
+  }
+  return [];
+}
+
 /**
- * Reads YouTube Music's live Up Next queue from the DOM (`ytmusic-player-queue-item`)
- * so the full-screen ambient player can toggle seamlessly between Lyrics and Queue like `ytm-rs`.
+ * Reads YouTube Music's live Up Next queue from the DOM (`ytmusic-player-queue-item`),
+ * ignoring outer hidden containers (`ytmusic-player-page` / `ytmusic-tab-renderer`) so the
+ * active queue stays available while browsing Home or viewing Lyrics, and falling back to
+ * Polymer's queue store when DOM items have not mounted yet.
  */
 export function readYtmQueueItems(): YtmQueueItem[] {
   const nodes = queryActiveQueueNodes();
   const items: YtmQueueItem[] = [];
   nodes.forEach((node, index) => {
-    const title = (
+    const poly = node as PolymerQueueElement;
+    const renderer = unwrapPolymerQueueRenderer(poly.data ?? poly.__data?.data);
+
+    const domTitle = (
       node.querySelector(".song-title, yt-formatted-string.song-title")
         ?.textContent ?? ""
     ).trim();
+    const title = domTitle || readPolymerText(renderer?.title);
     if (!title) return;
-    const artist = (
+
+    const domArtist = (
       node.querySelector(".byline, yt-formatted-string.byline")?.textContent ??
       ""
     ).trim();
-    const duration = (
+    const artist =
+      domArtist ||
+      (
+        readPolymerText(renderer?.shortBylineText) ||
+        readPolymerText(renderer?.longBylineText)
+      )
+        .split(/[•·]/)[0]
+        ?.trim() ||
+      "";
+    const domDuration = (
       node.querySelector(".duration, yt-formatted-string.duration")
         ?.textContent ?? ""
     ).trim();
-    const coverUrl = readQueueItemCoverUrl(node as PolymerQueueElement);
+    const duration = domDuration || readPolymerText(renderer?.lengthText);
+    const coverUrl = readQueueItemCoverUrl(poly);
     const btnState = node
       .querySelector("ytmusic-play-button-renderer")
       ?.getAttribute("state");
@@ -184,7 +239,8 @@ export function readYtmQueueItems(): YtmQueueItem[] {
       node.getAttribute("play-button-state") === "playing" ||
       node.getAttribute("play-button-state") === "paused" ||
       btnState === "playing" ||
-      btnState === "paused";
+      btnState === "paused" ||
+      Boolean(renderer?.selected);
     items.push({
       index,
       title,
@@ -194,7 +250,10 @@ export function readYtmQueueItems(): YtmQueueItem[] {
       selected,
     });
   });
-  return items;
+  if (items.length > 0) {
+    return items;
+  }
+  return readQueueItemsFromPolymerStore();
 }
 
 /**
@@ -204,16 +263,38 @@ export function readYtmQueueItems(): YtmQueueItem[] {
 export function playYtmQueueItem(index: number): boolean {
   const nodes = queryActiveQueueNodes();
   const target = nodes[index];
-  if (!target) return false;
-  const playBtn = target.querySelector<HTMLElement>(
-    "ytmusic-play-button-renderer, .play-button, #play-button",
-  );
-  if (playBtn) {
-    playBtn.click();
+  if (target) {
+    const playBtn = target.querySelector<HTMLElement>(
+      "ytmusic-play-button-renderer, .play-button, #play-button",
+    );
+    if (playBtn) {
+      playBtn.click();
+      return true;
+    }
+    target.click();
     return true;
   }
-  target.click();
-  return true;
+
+  try {
+    const queueEl = document.querySelector<PolymerQueueContainer>(
+      "ytmusic-player-queue",
+    );
+    if (queueEl?.queue?.playItem) {
+      queueEl.queue.playItem(index);
+      return true;
+    }
+    if (queueEl?.queue?.playPanelItem) {
+      queueEl.queue.playPanelItem(index);
+      return true;
+    }
+    if (queueEl?.queue?.selectItem) {
+      queueEl.queue.selectItem(index);
+      return true;
+    }
+  } catch {
+    // Ignore Polymer fallback error
+  }
+  return false;
 }
 
 export interface YtmCaptionTrack {

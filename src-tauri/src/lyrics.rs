@@ -3,12 +3,13 @@ use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+use tokio::sync::Notify;
 
 use crate::error::{AppError, AppResult};
 
@@ -17,6 +18,11 @@ static JSON_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 const MAX_LYRICS_MEM_ENTRIES: usize = 64;
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(120);
 pub const MAX_DISK_CACHE_FILES: usize = 400;
+const LYRICS_USER_AGENT: &str = concat!(
+    "K2YouTubeMusic/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://music.youtube.com)"
+);
 
 /// Bump cache namespace when matching/validation logic improves so previously poisoned
 /// cache entries (e.g. broken late-starting LRCLIB records) refresh automatically.
@@ -107,12 +113,18 @@ impl LyricsProvider for LrcLibProvider {
             let track_key = build_track_key(&clean_title, &clean_artist);
             let duration_sec = (query.duration_ms / 1000).to_string();
 
-            let mut fallback_exact: Option<LyricsDocument> = None;
+            let primary_query = if clean_artist.is_empty() {
+                clean_title.clone()
+            } else {
+                format!("{clean_title} {clean_artist}")
+            };
 
-            // Step 1: Exact metadata match via /api/get.
-            // Accept immediately ONLY if it returns sane synced lyrics (guarding against corrupted
-            // LRCLIB records whose timestamps start halfway through the song).
-            if !clean_artist.is_empty() {
+            // Step 1: Race exact `/api/get` and ranked `/api/search` concurrently in a single RTT
+            // so misses or corrupted exact matches never stall waiting for a second round-trip.
+            let exact_fut = async {
+                if clean_artist.is_empty() {
+                    return None;
+                }
                 let mut exact_params = vec![
                     ("track_name", clean_title.as_str()),
                     ("artist_name", clean_artist.as_str()),
@@ -123,29 +135,33 @@ impl LyricsProvider for LrcLibProvider {
                 if query.duration_ms >= 10_000 {
                     exact_params.push(("duration", duration_sec.as_str()));
                 }
-
-                if let Ok(Some(item)) = fetch_lrclib_exact_with_retry(client, &exact_params).await
-                    && let Some(doc) = convert_lrclib_item(&track_key, self.name(), &item)
-                {
-                    if doc.instrumental || (doc.synced && is_synced_timing_sane(&doc.lines, query.duration_ms)) {
-                        return Ok(Some(doc));
-                    }
-                    fallback_exact = Some(doc);
-                }
-            }
-
-            // Step 2: Ranked search via /api/search with title + primary artist, then title-only fallback.
-            let mut candidates: Vec<LrcLibResponse> = Vec::new();
-            let primary_query = if clean_artist.is_empty() {
-                clean_title.clone()
-            } else {
-                format!("{clean_title} {clean_artist}")
+                fetch_lrclib_exact_with_retry(client, &exact_params)
+                    .await
+                    .ok()
+                    .flatten()
+            };
+            let search_fut = async {
+                search_lrclib(client, &primary_query)
+                    .await
+                    .unwrap_or_default()
             };
 
-            if let Ok(found) = search_lrclib(client, &primary_query).await {
-                candidates.extend(found);
+            let (exact_item, mut candidates) = tokio::join!(exact_fut, search_fut);
+
+            let mut fallback_exact: Option<LyricsDocument> = None;
+            if let Some(item) = exact_item
+                && let Some(doc) = convert_lrclib_item(&track_key, self.name(), &item)
+            {
+                if doc.instrumental
+                    || (doc.synced && is_synced_timing_sane(&doc.lines, query.duration_ms))
+                {
+                    return Ok(Some(doc));
+                }
+                // Demote corrupted late-start synced lyrics to plain so broken timestamps never poison cache
+                fallback_exact = Some(demote_corrupted_synced(doc, query.duration_ms));
             }
 
+            // Step 2: Title-only search fallback when title + artist returned nothing.
             if candidates.is_empty()
                 && !clean_artist.is_empty()
                 && let Ok(found) = search_lrclib(client, &clean_title).await
@@ -162,7 +178,7 @@ impl LyricsProvider for LrcLibProvider {
                 &track_key,
                 self.name(),
             ) {
-                return Ok(Some(best));
+                return Ok(Some(demote_corrupted_synced(best, query.duration_ms)));
             }
 
             Ok(fallback_exact)
@@ -177,7 +193,7 @@ async fn fetch_lrclib_exact_with_retry(
     for attempt in 0..2u8 {
         let resp = client
             .get("https://lrclib.net/api/get")
-            .header("User-Agent", "K2YouTubeMusic/0.2.13 (https://music.youtube.com)")
+            .header("User-Agent", LYRICS_USER_AGENT)
             .query(params)
             .timeout(Duration::from_secs(7))
             .send()
@@ -207,7 +223,7 @@ async fn search_lrclib(
     for attempt in 0..2u8 {
         let resp = client
             .get("https://lrclib.net/api/search")
-            .header("User-Agent", "K2YouTubeMusic/0.2.13 (https://music.youtube.com)")
+            .header("User-Agent", LYRICS_USER_AGENT)
             .query(&[("q", q)])
             .timeout(Duration::from_secs(7))
             .send()
@@ -248,6 +264,19 @@ fn is_synced_timing_sane(lines: &[LyricLine], query_duration_ms: u64) -> bool {
         }
     }
     true
+}
+
+/// Demotes a synced document with corrupted timestamps (e.g. starting past the midpoint of a song)
+/// into plain unsynced lyrics so broken timestamps never break scrolling or poison the disk cache.
+fn demote_corrupted_synced(mut doc: LyricsDocument, query_duration_ms: u64) -> LyricsDocument {
+    if doc.synced && !doc.instrumental && !is_synced_timing_sane(&doc.lines, query_duration_ms) {
+        doc.synced = false;
+        for line in &mut doc.lines {
+            line.time_ms = 0;
+            line.words.clear();
+        }
+    }
+    doc
 }
 
 fn select_best_lrclib_candidate(
@@ -486,11 +515,31 @@ struct LyricsMemCache {
     misses: HashMap<String, Instant>,
 }
 
-/// Manages pluggable lyrics providers, bounded in-memory LRU caching, and non-blocking `%APPDATA%` JSON caching.
+/// Manages pluggable lyrics providers, bounded in-memory LRU caching, single-flight in-flight
+/// request coalescing, and non-blocking `%APPDATA%` JSON caching.
 pub struct LyricsService {
     cache_dir: PathBuf,
     mem_cache: Mutex<LyricsMemCache>,
+    in_flight: Mutex<HashMap<String, Arc<Notify>>>,
     providers: Vec<Box<dyn LyricsProvider>>,
+}
+
+struct LyricsFlightGuard<'a> {
+    service: &'a LyricsService,
+    key: String,
+    notify: Arc<Notify>,
+}
+
+impl Drop for LyricsFlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self
+            .service
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(&self.key);
+        self.notify.notify_waiters();
+    }
 }
 
 impl LyricsService {
@@ -510,7 +559,25 @@ impl LyricsService {
                 order: VecDeque::new(),
                 misses: HashMap::new(),
             }),
+            in_flight: Mutex::new(HashMap::new()),
             providers: vec![Box::new(LrcLibProvider)],
+        })
+    }
+
+    fn acquire_flight(&self, key: &str) -> Result<LyricsFlightGuard<'_>, Arc<Notify>> {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.get(key) {
+            return Err(Arc::clone(existing));
+        }
+        let notify = Arc::new(Notify::new());
+        guard.insert(key.to_string(), Arc::clone(&notify));
+        Ok(LyricsFlightGuard {
+            service: self,
+            key: key.to_string(),
+            notify,
         })
     }
 
@@ -585,6 +652,49 @@ impl LyricsService {
         let versioned_key = format!("{CACHE_SCHEMA_VERSION}::{track_key}");
 
         // Tier 1: Instant 0ms in-memory LRU cache
+        if !query.force_refresh
+            && let Some(hit) = self.get_mem_cached(&versioned_key)
+        {
+            match hit {
+                Some(doc)
+                    if !doc.synced
+                        || doc.instrumental
+                        || is_synced_timing_sane(&doc.lines, query.duration_ms) =>
+                {
+                    return Ok(Some(doc));
+                }
+                None => return Ok(None),
+                _ => {}
+            }
+        }
+
+        // Coalesce concurrent requests for the same track so duplicate network fetches never fire
+        let _flight_guard = if !query.force_refresh {
+            Some(loop {
+                match self.acquire_flight(&versioned_key) {
+                    Ok(guard) => break guard,
+                    Err(notify) => {
+                        notify.notified().await;
+                        if let Some(hit) = self.get_mem_cached(&versioned_key) {
+                            match hit {
+                                Some(doc)
+                                    if !doc.synced
+                                        || doc.instrumental
+                                        || is_synced_timing_sane(&doc.lines, query.duration_ms) =>
+                                {
+                                    return Ok(Some(doc));
+                                }
+                                None => return Ok(None),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            })
+        } else {
+            None
+        };
+
         if !query.force_refresh
             && let Some(hit) = self.get_mem_cached(&versioned_key)
         {
@@ -851,6 +961,8 @@ fn strip_bracketed_noise(input: &str, open: char, close: char) -> String {
 pub fn clean_track_title(title: &str) -> String {
     let mut cleaned = strip_bracketed_noise(title.trim(), '(', ')');
     cleaned = strip_bracketed_noise(&cleaned, '[', ']');
+    cleaned = strip_bracketed_noise(&cleaned, '【', '】');
+    cleaned = strip_bracketed_noise(&cleaned, '（', '）');
 
     // Trim YouTube pipe metadata suffixes like "Song Name | Official MV"
     if let Some((before_pipe, _)) = cleaned.split_once('|') {
@@ -921,19 +1033,37 @@ pub fn save_json_atomic<T: Serialize>(path: &PathBuf, value: &T) -> AppResult<()
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let seq = JSON_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let serialized = serde_json::to_string(value)?;
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("cache");
-    let tmp = path.with_file_name(format!("{file_name}.{seq}.tmp"));
-    let serialized = serde_json::to_string(value)?;
-    fs::write(&tmp, &serialized)?;
-    if let Err(_err) = fs::rename(&tmp, path) {
+
+    let mut last_err: Option<std::io::Error> = None;
+    for delay_ms in [0u64, 30] {
+        if delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        let seq = JSON_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!("{file_name}.{seq}.tmp"));
+        if let Err(err) = fs::write(&tmp, &serialized) {
+            let _ = fs::remove_file(&tmp);
+            last_err = Some(err);
+            continue;
+        }
+        if fs::rename(&tmp, path).is_ok() {
+            return Ok(());
+        }
         let _ = fs::remove_file(&tmp);
-        fs::write(path, serialized)?;
+        match fs::write(path, &serialized) {
+            Ok(()) => return Ok(()),
+            Err(err) => last_err = Some(err),
+        }
     }
-    Ok(())
+
+    Err(AppError::Io(last_err.unwrap_or_else(|| {
+        std::io::Error::other("Failed to write cache JSON")
+    })))
 }
 
 /// Bounds a disk cache directory to `max_files` by removing the oldest `.json` entries first,
@@ -1136,5 +1266,30 @@ mod tests {
             panic!("expected matching artist candidate");
         };
         assert_eq!(doc.lines[0].text, "Shawty's like a melody");
+    }
+
+    #[test]
+    fn cleans_fullwidth_brackets_and_demotes_corrupted_late_synced_lyrics() {
+        assert_eq!(
+            clean_track_title("ស្នេហ៍ពិត 【Official MV】 （Official Audio）"),
+            "ស្នេហ៍ពិត"
+        );
+        let bad = LyricsDocument {
+            track_key: "test::artist".to_string(),
+            provider: "lrclib".to_string(),
+            synced: true,
+            instrumental: false,
+            lines: (0..10)
+                .map(|i| LyricLine {
+                    time_ms: 140_000 + i * 2_000,
+                    text: format!("Line {i}"),
+                    translation: None,
+                    words: Vec::new(),
+                })
+                .collect(),
+        };
+        let fixed = demote_corrupted_synced(bad, 200_000);
+        assert!(!fixed.synced);
+        assert!(fixed.lines.iter().all(|l| l.time_ms == 0));
     }
 }

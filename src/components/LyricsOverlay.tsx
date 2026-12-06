@@ -52,6 +52,7 @@ import {
   type YtmCaptionTrack,
   type YtmQueueItem,
 } from "../ytm-bridge";
+import { areQueueItemsEqual } from "../utils/ytm-queue";
 import { MusicVisualizer } from "./MusicVisualizer";
 import { useDialogA11y } from "../hooks/useDialogA11y";
 import { useArtworkSwipeGesture } from "../hooks/useArtworkSwipeGesture";
@@ -249,7 +250,7 @@ interface ArtworkShowcaseProps {
   palette: ThemePalette;
   trackSeed: string;
   queueItems: YtmQueueItem[];
-  onSelectQueueItem: (queueIndex: number) => void;
+  onSelectQueueItem: (queueIndex: number) => boolean;
   getLivePositionMs: () => number;
 }
 
@@ -289,11 +290,10 @@ const ArtworkShowcase = memo(
   const handleTrackSwitch = useCallback(
     (direction: "previous" | "next") => {
       const target = direction === "next" ? nextQueueIndex : prevQueueIndex;
-      if (target !== null) {
-        onSelectQueueItem(target);
-      } else {
-        triggerTrackDirection(direction);
+      if (target !== null && onSelectQueueItem(target)) {
+        return;
       }
+      triggerTrackDirection(direction);
     },
     [nextQueueIndex, prevQueueIndex, onSelectQueueItem],
   );
@@ -313,7 +313,7 @@ const ArtworkShowcase = memo(
       return (
         <div className="relative flex w-full flex-col items-center">
           <div
-            style={{ perspective: "1180px" }}
+            style={{ perspective: "880px" }}
             className="relative flex h-[min(272px,36vh)] w-full items-center justify-center pb-7"
           >
             {/* Subtle glossy dark horizon floor spotlight beneath the 3D shelf */}
@@ -424,11 +424,10 @@ const ArtworkShowcase = memo(
                   title={slot.title ? `${slotTag}: ${slot.title}` : label}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (slot.queueIndex !== null) {
-                      onSelectQueueItem(slot.queueIndex);
-                    } else {
-                      swipe.triggerTrackSwitch(fallbackDir);
+                    if (slot.queueIndex !== null && onSelectQueueItem(slot.queueIndex)) {
+                      return;
                     }
+                    swipe.triggerTrackSwitch(fallbackDir);
                   }}
                   style={wrapperStyle}
                   className="pulse-orbit-wing group/cfcard absolute aspect-square h-[min(198px,27vh)] w-[min(198px,27vh)] cursor-pointer active:scale-95"
@@ -487,6 +486,7 @@ const ArtworkShowcase = memo(
           {/* Interactive 5-slot Cover Flow position pips */}
           <div
             aria-label="Cover Flow queue positions"
+            data-no-swipe="true"
             className="mt-0.5 flex items-center justify-center gap-1.5"
           >
             {slots.map((slot) => {
@@ -509,13 +509,12 @@ const ArtworkShowcase = memo(
                   onClick={(e) => {
                     e.stopPropagation();
                     if (isCenter) return;
-                    if (slot.queueIndex !== null) {
-                      onSelectQueueItem(slot.queueIndex);
-                    } else {
-                      swipe.triggerTrackSwitch(
-                        slot.offset < 0 ? "previous" : "next",
-                      );
+                    if (slot.queueIndex !== null && onSelectQueueItem(slot.queueIndex)) {
+                      return;
                     }
+                    swipe.triggerTrackSwitch(
+                      slot.offset < 0 ? "previous" : "next",
+                    );
                   }}
                   style={
                     isCenter
@@ -658,11 +657,10 @@ const ArtworkShowcase = memo(
                   title={node.title ? `${slotTag}: ${node.title}` : label}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (node.queueIndex !== null) {
-                      onSelectQueueItem(node.queueIndex);
-                    } else {
-                      swipe.triggerTrackSwitch(fallbackDir);
+                    if (node.queueIndex !== null && onSelectQueueItem(node.queueIndex)) {
+                      return;
                     }
+                    swipe.triggerTrackSwitch(fallbackDir);
                   }}
                   style={cardStyle}
                   className="pulse-orbit-wing group/orbitcard absolute aspect-square h-[min(176px,24vh)] w-[min(176px,24vh)] overflow-hidden rounded-2xl border border-white/28 bg-zinc-900/92 shadow-[0_18px_50px_rgba(0,0,0,0.78)] active:scale-95 cursor-pointer"
@@ -739,6 +737,7 @@ const ArtworkShowcase = memo(
           {/* Interactive 5-slot orbital position pips */}
           <div
             aria-label="Orbit queue positions"
+            data-no-swipe="true"
             className="mt-1 flex items-center justify-center gap-1.5"
           >
             {orderedPips.map((off) => {
@@ -762,11 +761,10 @@ const ArtworkShowcase = memo(
                   onClick={(e) => {
                     e.stopPropagation();
                     if (isCenter) return;
-                    if (slotNode?.queueIndex != null) {
-                      onSelectQueueItem(slotNode.queueIndex);
-                    } else {
-                      swipe.triggerTrackSwitch(off < 0 ? "previous" : "next");
+                    if (slotNode?.queueIndex != null && onSelectQueueItem(slotNode.queueIndex)) {
+                      return;
                     }
+                    swipe.triggerTrackSwitch(off < 0 ? "previous" : "next");
                   }}
                   style={
                     isCenter
@@ -1140,6 +1138,7 @@ const ArtworkShowcase = memo(
 
               <button
                 type="button"
+                data-no-swipe="true"
                 aria-label="Previous song"
                 title="Previous song (scroll/drag right)"
                 onClick={(e) => {
@@ -1157,6 +1156,7 @@ const ArtworkShowcase = memo(
 
               <button
                 type="button"
+                data-no-swipe="true"
                 aria-label="Next song"
                 title="Next song (scroll/drag left)"
                 onClick={(e) => {
@@ -1260,16 +1260,25 @@ export function LyricsOverlay({
     };
   }, []);
 
-  const handleSelectQueueItem = useCallback((idx: number) => {
-    playYtmQueueItem(idx);
-    if (queueSyncTimerRef.current !== null) {
-      window.clearTimeout(queueSyncTimerRef.current);
-    }
-    queueSyncTimerRef.current = window.setTimeout(() => {
-      queueSyncTimerRef.current = null;
-      setQueueItems(readYtmQueueItems());
-    }, 350);
+  const syncQueueNow = useCallback(() => {
+    const next = readYtmQueueItems();
+    setQueueItems((prev) => (areQueueItemsEqual(prev, next) ? prev : next));
   }, []);
+
+  const handleSelectQueueItem = useCallback(
+    (idx: number): boolean => {
+      const ok = playYtmQueueItem(idx);
+      if (queueSyncTimerRef.current !== null) {
+        window.clearTimeout(queueSyncTimerRef.current);
+      }
+      queueSyncTimerRef.current = window.setTimeout(() => {
+        queueSyncTimerRef.current = null;
+        syncQueueNow();
+      }, 350);
+      return ok;
+    },
+    [syncQueueNow],
+  );
 
   durationRef.current = playback.duration_ms;
 
@@ -1382,19 +1391,25 @@ export function LyricsOverlay({
     };
   }, [playback.is_playing, rightTab, hasSyncedLyrics, needsWordSweepClock, getLivePositionMs]);
 
-  // Refresh live Up Next queue whenever Queue tab or 3D Carousel styles are active, or track changes
+  // Refresh live Up Next queue whenever Queue tab, Split View, or 3D Carousel styles are active.
+  // Deduplicates via `areQueueItemsEqual` so ArtworkShowcase never re-renders unnecessarily, and
+  // performs a fast 450ms follow-up sync after track switches while YouTube Music updates `selected`.
   useEffect(() => {
     const needQueue =
       rightTab === "queue" ||
+      mode === "lyrics_split" ||
       (isFull &&
         (config.appearance.artwork_style === "cover_flow" ||
           config.appearance.artwork_style === "orbit_carousel"));
     if (!needQueue) return;
-    const syncQueue = () => setQueueItems(readYtmQueueItems());
-    syncQueue();
-    const timer = window.setInterval(syncQueue, 1800);
-    return () => window.clearInterval(timer);
-  }, [rightTab, isFull, config.appearance.artwork_style, trackId]);
+    syncQueueNow();
+    const fastSync = window.setTimeout(syncQueueNow, 450);
+    const timer = window.setInterval(syncQueueNow, 1800);
+    return () => {
+      window.clearTimeout(fastSync);
+      window.clearInterval(timer);
+    };
+  }, [rightTab, mode, isFull, config.appearance.artwork_style, trackId, syncQueueNow]);
 
   const runLyricsFetch = useCallback(
     (

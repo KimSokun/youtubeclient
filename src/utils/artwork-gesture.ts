@@ -125,7 +125,8 @@ function normalizeTrackTitle(raw: string): string {
 /**
  * Locates the currently playing track inside the queue. Prefers an item that is both
  * marked selected AND matches the playing title, then any exact title match, then a lone
- * selected item. Returns `-1` when uncertain so the carousel never shows a guessed neighbor.
+ * selected item, and finally a unique substring/prefix title match when metadata suffixes differ.
+ * Returns `-1` when uncertain so the carousel never shows a guessed neighbor.
  */
 export function findQueueCenter(
   queue: readonly CoverFlowQueueEntry[],
@@ -145,6 +146,25 @@ export function findQueueCenter(
   const selected = queue.filter((q) => q.selected);
   if (selected.length === 1) {
     return queue.findIndex((q) => q.selected);
+  }
+  if (needle.length >= 3) {
+    const fuzzyMatches: number[] = [];
+    queue.forEach((q, idx) => {
+      const candidate = normalizeTrackTitle(q.title);
+      if (
+        candidate.length >= 3 &&
+        (candidate.includes(needle) || needle.includes(candidate))
+      ) {
+        fuzzyMatches.push(idx);
+      }
+    });
+    if (fuzzyMatches.length === 1) {
+      return fuzzyMatches[0] ?? -1;
+    }
+    const selectedFuzzy = fuzzyMatches.filter((idx) => queue[idx]?.selected);
+    if (selectedFuzzy.length === 1) {
+      return selectedFuzzy[0] ?? -1;
+    }
   }
   return -1;
 }
@@ -214,19 +234,19 @@ export function computeCoverFlowPose(p: number): CoverFlowPose {
   const absP = Math.abs(p);
   const sign = p === 0 ? 0 : p > 0 ? 1 : -1;
   const xPercent =
-    absP <= 1 ? sign * absP * 56 : sign * (56 + (absP - 1) * 32);
-  const rotateYDeg = -Math.tanh(p * 1.15) * 48;
-  const zPx = -Math.min(240, absP * 95);
+    absP <= 1 ? sign * absP * 66 : sign * (66 + (absP - 1) * 34);
+  const rotateYDeg = -Math.tanh(p * 1.15) * 46;
+  const zPx = -Math.min(220, absP * 85);
   const scale = Math.max(
-    0.56,
-    1 - Math.min(absP, 1) * 0.21 - Math.max(0, absP - 1) * 0.14,
+    0.58,
+    1 - Math.min(absP, 1) * 0.19 - Math.max(0, absP - 1) * 0.15,
   );
   const opacity = Math.max(
-    0.28,
-    1 - Math.min(absP, 1) * 0.14 - Math.max(0, absP - 1) * 0.28,
+    0.34,
+    1 - Math.min(absP, 1) * 0.06 - Math.max(0, absP - 1) * 0.16,
   );
-  const brightness = Math.max(0.54, 1 - absP * 0.18);
-  const blurPx = absP > 1.25 ? Math.min(1.4, (absP - 1.25) * 1.1) : 0;
+  const brightness = Math.max(0.62, 1 - absP * 0.14);
+  const blurPx = absP > 1.3 ? Math.min(1.1, (absP - 1.3) * 1.05) : 0;
 
   return {
     xPercent: Math.round(xPercent * 100) / 100 + 0,

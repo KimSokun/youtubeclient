@@ -112,27 +112,19 @@ fn handle_smtc_event(app: &AppHandle, event: MediaControlEvent) {
             dispatch_playback_action(app, PlaybackAction::SeekMs(pos.as_millis() as u64))
         }
         MediaControlEvent::Seek(direction) => {
-            let current = app
-                .try_state::<AppState>()
-                .map(|s| s.playback_snapshot().position_ms)
-                .unwrap_or(0);
-            let target = match direction {
-                SeekDirection::Forward => current.saturating_add(10_000),
-                SeekDirection::Backward => current.saturating_sub(10_000),
+            let delta = match direction {
+                SeekDirection::Forward => 10_000i64,
+                SeekDirection::Backward => -10_000i64,
             };
-            dispatch_playback_action(app, PlaybackAction::SeekMs(target))
+            dispatch_playback_action(app, PlaybackAction::SeekRelativeMs(delta))
         }
         MediaControlEvent::SeekBy(direction, delta) => {
-            let current = app
-                .try_state::<AppState>()
-                .map(|s| s.playback_snapshot().position_ms)
-                .unwrap_or(0);
-            let delta_ms = delta.as_millis() as u64;
-            let target = match direction {
-                SeekDirection::Forward => current.saturating_add(delta_ms),
-                SeekDirection::Backward => current.saturating_sub(delta_ms),
+            let delta_ms = (delta.as_millis().min(i64::MAX as u128)) as i64;
+            let signed = match direction {
+                SeekDirection::Forward => delta_ms,
+                SeekDirection::Backward => -delta_ms,
             };
-            dispatch_playback_action(app, PlaybackAction::SeekMs(target))
+            dispatch_playback_action(app, PlaybackAction::SeekRelativeMs(signed))
         }
         MediaControlEvent::SetVolume(vol) => {
             dispatch_playback_action(app, PlaybackAction::SetVolume(vol))

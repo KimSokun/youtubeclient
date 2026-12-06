@@ -53,7 +53,15 @@ function flushThemeSave(): void {
       themeSaveInFlight = false;
       if (pendingThemeConfig) {
         flushThemeSave();
+        return;
       }
+      // Re-hydrate from persisted config so the titlebar never drifts out of sync after a save error
+      void invoke<AppConfig>("get_config")
+        .then((cfg) => {
+          currentConfig = cfg;
+          titlebar.setThemeMode(cfg.appearance.theme);
+        })
+        .catch(() => {});
     });
 }
 

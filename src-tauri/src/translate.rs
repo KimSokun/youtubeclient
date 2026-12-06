@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::error::{AppError, AppResult};
@@ -14,6 +14,9 @@ use crate::lyrics::{MAX_DISK_CACHE_FILES, fnv1a_hex, prune_cache_dir, save_json_
 
 const TRANSLATE_CACHE_VERSION: &str = "t3";
 const BATCH_SIZE: usize = 12;
+/// Bounds GET query payloads so multi-byte scripts (Khmer/CJK = 9 URL-encoded chars per char)
+/// never hit HTTP 414 URI Too Long and force slow single-line fallbacks.
+const MAX_BATCH_URL_BYTES: usize = 1200;
 const MAX_CONCURRENT_BATCHES: usize = 4;
 const MAX_CONCURRENT_SINGLE_FALLBACKS: usize = 6;
 const MAX_TRANSLATION_MEM_ENTRIES: usize = 64;
@@ -144,10 +147,29 @@ struct TranslationMemCache {
 }
 
 /// Translates lyric lines concurrently (up to 4 batches in parallel) with automatic retries,
-/// bounded in-memory LRU caching, and non-blocking `%APPDATA%` disk caching.
+/// bounded in-memory LRU caching, single-flight in-flight coalescing, and non-blocking `%APPDATA%` disk caching.
 pub struct TranslationService {
     cache_dir: PathBuf,
     mem_cache: Mutex<TranslationMemCache>,
+    in_flight: Mutex<HashMap<String, Arc<Notify>>>,
+}
+
+struct TranslateFlightGuard<'a> {
+    service: &'a TranslationService,
+    key: String,
+    notify: Arc<Notify>,
+}
+
+impl Drop for TranslateFlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self
+            .service
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(&self.key);
+        self.notify.notify_waiters();
+    }
 }
 
 impl TranslationService {
@@ -167,6 +189,24 @@ impl TranslationService {
                 entries: HashMap::new(),
                 order: VecDeque::new(),
             }),
+            in_flight: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn acquire_flight(&self, key: &str) -> Result<TranslateFlightGuard<'_>, Arc<Notify>> {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.get(key) {
+            return Err(Arc::clone(existing));
+        }
+        let notify = Arc::new(Notify::new());
+        guard.insert(key.to_string(), Arc::clone(&notify));
+        Ok(TranslateFlightGuard {
+            service: self,
+            key: key.to_string(),
+            notify,
         })
     }
 
@@ -227,6 +267,27 @@ impl TranslationService {
             return Ok(hit);
         }
 
+        // Coalesce concurrent requests for the exact same (track, target_lang, lines) payload
+        let _flight_guard = loop {
+            match self.acquire_flight(&cache_key) {
+                Ok(guard) => break guard,
+                Err(notify) => {
+                    notify.notified().await;
+                    if let Some(hit) = self.get_mem_cached(&cache_key)
+                        && hit.len() == source_lines.len()
+                    {
+                        return Ok(hit);
+                    }
+                }
+            }
+        };
+
+        if let Some(hit) = self.get_mem_cached(&cache_key)
+            && hit.len() == source_lines.len()
+        {
+            return Ok(hit);
+        }
+
         let cache_file = self.cache_dir.join(format!("{}.json", fnv1a_hex(&cache_key)));
 
         // Tier 2: Non-blocking disk cache hit
@@ -258,7 +319,12 @@ impl TranslationService {
             return Ok(vec![String::new(); source_lines.len()]);
         }
 
-        let jobs = build_script_batches(&unique_lines);
+        let jobs = build_script_batches(&unique_lines, &lang);
+        if jobs.is_empty() {
+            let passthrough = restore_translated_lines(&unique_lines, &unique_lines, &line_mapping);
+            self.insert_mem_cached(cache_key, passthrough.clone());
+            return Ok(passthrough);
+        }
         let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_BATCHES));
         let mut join_set: JoinSet<(Vec<usize>, AppResult<Vec<String>>)> = JoinSet::new();
 
@@ -328,11 +394,51 @@ impl TranslationService {
     }
 }
 
-fn build_script_batches(unique_lines: &[String]) -> Vec<TranslationJob> {
+/// Estimates URL-encoded length (`%XX` = 3 chars for non-unreserved bytes) to keep GET queries
+/// well below server URI length limits even for dense multi-byte Khmer/CJK lyrics.
+fn estimate_url_encoded_len(text: &str) -> usize {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                1
+            } else {
+                3
+            }
+        })
+        .sum()
+}
+
+/// Returns true when a line has alphabetic characters written exclusively in a unique non-Latin
+/// script that already matches `target_lang` (e.g., pure Khmer targeting `"km"`).
+fn is_pure_target_script(line: &str, target_lang: &str) -> bool {
+    let mut saw_alpha = false;
+    for ch in line.chars() {
+        if !ch.is_alphabetic() {
+            continue;
+        }
+        saw_alpha = true;
+        let Some(script) = detect_non_latin_script(ch) else {
+            return false;
+        };
+        if matches!(script, ScriptBucket::Cyrillic | ScriptBucket::Han) {
+            return false;
+        }
+        if !script.matches_target_lang(target_lang) {
+            return false;
+        }
+    }
+    saw_alpha
+}
+
+fn build_script_batches(unique_lines: &[String], target_lang: &str) -> Vec<TranslationJob> {
     let mut bucket_order: Vec<ScriptBucket> = Vec::new();
     let mut grouped: HashMap<ScriptBucket, Vec<usize>> = HashMap::new();
 
     for (idx, line) in unique_lines.iter().enumerate() {
+        // Skip musical symbols/punctuation-only lines or lines already purely in `target_lang`
+        if !line.chars().any(|c| c.is_alphabetic()) || is_pure_target_script(line, target_lang) {
+            continue;
+        }
         let bucket = ScriptBucket::classify(line);
         let entry = grouped.entry(bucket).or_insert_with(|| {
             bucket_order.push(bucket);
@@ -345,14 +451,35 @@ fn build_script_batches(unique_lines: &[String]) -> Vec<TranslationJob> {
     for bucket in bucket_order {
         if let Some(indices) = grouped.remove(&bucket) {
             let source_lang = bucket.source_lang();
-            for chunk_indices in indices.chunks(BATCH_SIZE) {
-                let lines = chunk_indices
-                    .iter()
-                    .filter_map(|&idx| unique_lines.get(idx).cloned())
-                    .collect();
+            let mut cur_indices: Vec<usize> = Vec::new();
+            let mut cur_lines: Vec<String> = Vec::new();
+            let mut cur_url_bytes: usize = 0;
+
+            for idx in indices {
+                let Some(line) = unique_lines.get(idx) else {
+                    continue;
+                };
+                let line_bytes = estimate_url_encoded_len(line) + 3; // + "%0A" delimiter
+                if !cur_indices.is_empty()
+                    && (cur_indices.len() >= BATCH_SIZE
+                        || cur_url_bytes + line_bytes > MAX_BATCH_URL_BYTES)
+                {
+                    jobs.push(TranslationJob {
+                        indices: std::mem::take(&mut cur_indices),
+                        lines: std::mem::take(&mut cur_lines),
+                        source_lang,
+                    });
+                    cur_url_bytes = 0;
+                }
+                cur_indices.push(idx);
+                cur_lines.push(line.clone());
+                cur_url_bytes += line_bytes;
+            }
+
+            if !cur_indices.is_empty() {
                 jobs.push(TranslationJob {
-                    indices: chunk_indices.to_vec(),
-                    lines,
+                    indices: cur_indices,
+                    lines: cur_lines,
                     source_lang,
                 });
             }
@@ -607,6 +734,15 @@ async fn translate_single_line_smart(
     Ok(line.to_string())
 }
 
+enum BatchFetchError {
+    Retryable { err: AppError, rate_limited: bool },
+    Permanent(AppError),
+}
+
+fn is_retryable_http_status(code: u16) -> bool {
+    code == 408 || code == 429 || (500..=599).contains(&code)
+}
+
 async fn translate_batch_with_retry(
     client: &reqwest::Client,
     source_lang: &str,
@@ -617,10 +753,16 @@ async fn translate_batch_with_retry(
     for attempt in 0..3u8 {
         match translate_batch(client, source_lang, target_lang, chunk).await {
             Ok(outcome) => return Ok(outcome),
-            Err(err) => {
+            Err(BatchFetchError::Permanent(err)) => return Err(err),
+            Err(BatchFetchError::Retryable { err, rate_limited }) => {
                 last_err = Some(err);
                 if attempt < 2 {
-                    let backoff_ms = if attempt == 0 { 260 } else { 650 };
+                    let backoff_ms = match (rate_limited, attempt) {
+                        (true, 0) => 450,
+                        (true, _) => 1000,
+                        (false, 0) => 260,
+                        (false, _) => 650,
+                    };
                     tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                 }
             }
@@ -634,7 +776,7 @@ async fn translate_batch(
     source_lang: &str,
     target_lang: &str,
     chunk: &[String],
-) -> AppResult<BatchOutcome> {
+) -> Result<BatchOutcome, BatchFetchError> {
     let joined = chunk
         .iter()
         .map(|s| s.replace('\n', " "))
@@ -652,10 +794,31 @@ async fn translate_batch(
         ])
         .timeout(Duration::from_secs(9))
         .send()
-        .await?
-        .error_for_status()?;
+        .await
+        .map_err(|e| BatchFetchError::Retryable {
+            err: e.into(),
+            rate_limited: false,
+        })?;
 
-    let payload: serde_json::Value = resp.json().await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let code = status.as_u16();
+        let err = AppError::Translation(format!("Translate HTTP {code}"));
+        return Err(if is_retryable_http_status(code) {
+            BatchFetchError::Retryable {
+                err,
+                rate_limited: code == 429,
+            }
+        } else {
+            BatchFetchError::Permanent(err)
+        });
+    }
+
+    let payload: serde_json::Value =
+        resp.json().await.map_err(|e| BatchFetchError::Retryable {
+            err: e.into(),
+            rate_limited: false,
+        })?;
     let full_text = extract_translated_text(&payload);
     Ok(match parse_batch_response(&full_text, chunk.len()) {
         Some(lines) => BatchOutcome::Aligned(lines),
@@ -801,7 +964,7 @@ mod tests {
             "Wedding dress in your".to_string(),
         ];
 
-        let jobs = build_script_batches(&unique);
+        let jobs = build_script_batches(&unique, "en");
         assert_eq!(jobs.len(), 4);
         assert_eq!(jobs[0].source_lang, "auto");
         assert_eq!(jobs[0].indices, vec![0, 5]);
@@ -811,6 +974,36 @@ mod tests {
         assert_eq!(jobs[2].indices, vec![3]);
         assert_eq!(jobs[3].source_lang, "km");
         assert_eq!(jobs[3].indices, vec![4]);
+    }
+
+    #[test]
+    fn bounds_multibyte_batches_skips_same_script_and_classifies_http_retries() {
+        // Pure Khmer lines targeting Khmer and symbol-only lines skip HTTP entirely,
+        // while mixed Khmer+English lines still translate.
+        let sample = vec![
+            "♪".to_string(),
+            "អូនសម្លាញ់".to_string(),
+            "អូនសម្លាញ់ forever".to_string(),
+        ];
+        let jobs = build_script_batches(&sample, "km");
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].indices, vec![2]);
+
+        // Long dense Khmer lines must split into multiple URL-safe chunks (< MAX_BATCH_URL_BYTES)
+        let dense_khmer: Vec<String> = (0..10)
+            .map(|i| format!("ស្នេហ៍ពិតមិនដែលបាត់បង់ឡើយក្នុងបេះដូងបង {i}"))
+            .collect();
+        let split_jobs = build_script_batches(&dense_khmer, "en");
+        assert!(split_jobs.len() >= 2);
+        assert_eq!(
+            split_jobs.iter().map(|j| j.lines.len()).sum::<usize>(),
+            dense_khmer.len()
+        );
+
+        assert!(is_retryable_http_status(429));
+        assert!(is_retryable_http_status(503));
+        assert!(!is_retryable_http_status(400));
+        assert!(!is_retryable_http_status(414));
     }
 
     #[test]

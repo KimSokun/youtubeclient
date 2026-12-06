@@ -26,6 +26,13 @@ import {
   resolvePointerSwipeTrackSwitch,
   resolveWheelTrackSwitch,
 } from "../src/utils/artwork-gesture.ts";
+import {
+  areQueueItemsEqual,
+  extractPolymerQueueEntries,
+  extractQueueCoverUrlFromPolymer,
+  isHiddenWithinQueue,
+  type QueueElementLike,
+} from "../src/utils/ytm-queue.ts";
 import { buildTrackIdentity, didTrackIdentityChange } from "../src/ytm-bridge.ts";
 
 test("TRANSLATE_LANGUAGES starts with Khmer and English for quick picker", () => {
@@ -239,4 +246,106 @@ test("artwork gesture helpers resolve horizontal swipe and wheel switching with 
   assert.equal(resolveWheelTrackSwitch(wheel, 55, 0, false, 1120), null);
   // Shift + vertical wheel also scrolls horizontally after cooldown expires
   assert.equal(resolveWheelTrackSwitch(wheel, 0, -50, true, 1650), "previous");
+});
+
+test("isHiddenWithinQueue keeps live queue visible when outer YTM player page or tab is hidden", () => {
+  const playerPage: QueueElementLike = { tagName: "YTMUSIC-PLAYER-PAGE", hidden: true };
+  const tabRenderer: QueueElementLike = {
+    tagName: "YTMUSIC-TAB-RENDERER",
+    hidden: true,
+    parentElement: playerPage,
+  };
+  const queueRoot: QueueElementLike = {
+    tagName: "YTMUSIC-PLAYER-QUEUE",
+    hidden: false,
+    parentElement: tabRenderer,
+  };
+  const contents: QueueElementLike = {
+    tagName: "DIV",
+    hidden: false,
+    parentElement: queueRoot,
+  };
+  const activeItem: QueueElementLike = {
+    tagName: "YTMUSIC-PLAYER-QUEUE-ITEM",
+    hidden: false,
+    parentElement: contents,
+  };
+  const hiddenAutomix: QueueElementLike = {
+    tagName: "DIV",
+    hidden: true,
+    parentElement: queueRoot,
+  };
+  const automixItem: QueueElementLike = {
+    tagName: "YTMUSIC-PLAYER-QUEUE-ITEM",
+    hidden: false,
+    parentElement: hiddenAutomix,
+  };
+  const recycledItem: QueueElementLike = {
+    tagName: "YTMUSIC-PLAYER-QUEUE-ITEM",
+    hidden: true,
+    parentElement: contents,
+  };
+
+  // Outer hidden page/tab must NEVER hide active queue items (prevents blank Cover Flow wings)
+  assert.equal(isHiddenWithinQueue(activeItem, queueRoot), false);
+  assert.equal(isHiddenWithinQueue(activeItem, null), false);
+  // Inner hidden containers (#automix-contents[hidden]) and hidden items MUST stay filtered
+  assert.equal(isHiddenWithinQueue(automixItem, queueRoot), true);
+  assert.equal(isHiddenWithinQueue(recycledItem, queueRoot), true);
+});
+
+test("extractQueueCoverUrlFromPolymer and extractPolymerQueueEntries unwrap Song/Video wrappers", () => {
+  const wrapped = {
+    playlistPanelVideoWrapperRenderer: {
+      primaryRenderer: {
+        playlistPanelVideoRenderer: {
+          title: { runs: [{ text: "BOP" }] },
+          shortBylineText: { runs: [{ text: "DaBaby" }, { text: " • " }, { text: "KIRK" }] },
+          lengthText: { simpleText: "2:40" },
+          videoId: "28hYUZMufDg",
+          selected: true,
+          thumbnail: {
+            thumbnails: [
+              { url: "https://lh3.googleusercontent.com/abc=w60-h60-l90-rj" },
+            ],
+          },
+        },
+      },
+    },
+  };
+  assert.equal(
+    extractQueueCoverUrlFromPolymer(wrapped, 320),
+    "https://lh3.googleusercontent.com/abc=w320-h320-l90-rj",
+  );
+  // Lazy placeholder thumbnail falls back to videoId hqdefault
+  assert.equal(
+    extractQueueCoverUrlFromPolymer(
+      {
+        videoId: "dQw4w9WgXcQ",
+        thumbnail: { thumbnails: [{ url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" }] },
+      },
+      320,
+    ),
+    "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+  );
+
+  const entries = extractPolymerQueueEntries([wrapped], 320);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]?.title, "BOP");
+  assert.equal(entries[0]?.artist, "DaBaby");
+  assert.equal(entries[0]?.selected, true);
+  assert.equal(areQueueItemsEqual(entries, [...entries]), true);
+
+  // Suffix-safe unique fuzzy match in findQueueCenter
+  assert.equal(
+    findQueueCenter(
+      [
+        { index: 0, title: "INTRO", artist: "DaBaby", coverUrl: "u0", selected: false },
+        { index: 1, title: "BOP", artist: "DaBaby", coverUrl: "u1", selected: false },
+        { index: 2, title: "VIBES", artist: "DaBaby", coverUrl: "u2", selected: false },
+      ],
+      "BOP (Official Audio)",
+    ),
+    1,
+  );
 });

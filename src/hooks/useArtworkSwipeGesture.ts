@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type WheelEvent,
   useCallback,
@@ -39,6 +40,7 @@ export interface ArtworkSwipeGestureResult {
     onPointerMove: (e: PointerEvent<HTMLElement>) => void;
     onPointerUp: (e: PointerEvent<HTMLElement>) => void;
     onPointerCancel: (e: PointerEvent<HTMLElement>) => void;
+    onClickCapture: (e: MouseEvent<HTMLElement>) => void;
     onDragStart: (e: DragEvent<HTMLElement>) => void;
   };
 }
@@ -57,6 +59,7 @@ export function useArtworkSwipeGesture(
     useState<TrackSwitchDirection | null>(null);
 
   const dragOriginRef = useRef<DragOrigin | null>(null);
+  const suppressClickUntilRef = useRef(0);
   const wheelStateRef = useRef(createWheelGestureState());
   const nudgeTimerRef = useRef<number | null>(null);
 
@@ -101,7 +104,7 @@ export function useArtworkSwipeGesture(
 
   const onPointerDown = useCallback((e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    if ((e.target as HTMLElement).closest("button")) return;
+    if ((e.target as HTMLElement).closest("[data-no-swipe='true']")) return;
     dragOriginRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -140,6 +143,16 @@ export function useArtworkSwipeGesture(
       const origin = dragOriginRef.current;
       if (!origin || origin.pointerId !== e.pointerId) return;
       dragOriginRef.current = null;
+      if (origin.committed) {
+        suppressClickUntilRef.current = performance.now() + 260;
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore pointer capture release errors
+        }
+      }
       const dx = e.clientX - origin.startX;
       const dy = e.clientY - origin.startY;
       const elapsed = Math.max(1, performance.now() - origin.startedAtMs);
@@ -166,6 +179,13 @@ export function useArtworkSwipeGesture(
     (e: PointerEvent<HTMLElement>) => finishDrag(e, true),
     [finishDrag],
   );
+
+  const onClickCapture = useCallback((e: MouseEvent<HTMLElement>) => {
+    if (performance.now() < suppressClickUntilRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, []);
 
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLElement>) => {
@@ -214,6 +234,7 @@ export function useArtworkSwipeGesture(
       onPointerMove,
       onPointerUp,
       onPointerCancel,
+      onClickCapture,
       onDragStart,
     },
   };

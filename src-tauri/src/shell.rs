@@ -156,14 +156,13 @@ fn sync_child_webview_bounds(
     let scale = scale_override.unwrap_or_else(|| window.scale_factor().unwrap_or(1.0));
     let key = (physical_size.width, physical_size.height, scale.to_bits());
     {
-        let mut last = LAST_BOUNDS_KEY
+        let last = LAST_BOUNDS_KEY
             .get_or_init(|| Mutex::new(None))
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if *last == Some(key) {
             return Ok(());
         }
-        *last = Some(key);
     }
 
     let (tb_rect, ytm_rect) = compute_non_overlapping_rects(physical_size, scale);
@@ -174,6 +173,12 @@ fn sync_child_webview_bounds(
     if let Some(ytm) = app.get_webview(YTM_WEBVIEW_LABEL) {
         ytm.set_bounds(ytm_rect)?;
     }
+
+    let mut last = LAST_BOUNDS_KEY
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *last = Some(key);
     Ok(())
 }
 
