@@ -194,6 +194,52 @@ export function buildCoverFlowSlots(
   });
 }
 
+export interface CoverFlowPose {
+  xPercent: number;
+  zPx: number;
+  rotateYDeg: number;
+  scale: number;
+  opacity: number;
+  brightness: number;
+  blurPx: number;
+  zIndex: number;
+}
+
+/**
+ * Computes continuous 3D Cover Flow card pose for any fractional slot offset `p`
+ * (`0` = center spotlight, `±1` = flanks, `±2` = outer shelf wings), enabling real-time
+ * swivel transitions while dragging left/right.
+ */
+export function computeCoverFlowPose(p: number): CoverFlowPose {
+  const absP = Math.abs(p);
+  const sign = p === 0 ? 0 : p > 0 ? 1 : -1;
+  const xPercent =
+    absP <= 1 ? sign * absP * 56 : sign * (56 + (absP - 1) * 32);
+  const rotateYDeg = -Math.tanh(p * 1.15) * 48;
+  const zPx = -Math.min(240, absP * 95);
+  const scale = Math.max(
+    0.56,
+    1 - Math.min(absP, 1) * 0.21 - Math.max(0, absP - 1) * 0.14,
+  );
+  const opacity = Math.max(
+    0.28,
+    1 - Math.min(absP, 1) * 0.14 - Math.max(0, absP - 1) * 0.28,
+  );
+  const brightness = Math.max(0.54, 1 - absP * 0.18);
+  const blurPx = absP > 1.25 ? Math.min(1.4, (absP - 1.25) * 1.1) : 0;
+
+  return {
+    xPercent: Math.round(xPercent * 100) / 100 + 0,
+    zPx: Math.round(zPx * 100) / 100 + 0,
+    rotateYDeg: Math.round(rotateYDeg * 100) / 100 + 0,
+    scale: Math.round(scale * 1000) / 1000 + 0,
+    opacity: Math.round(opacity * 1000) / 1000 + 0,
+    brightness: Math.round(brightness * 100) / 100 + 0,
+    blurPx: Math.round(blurPx * 100) / 100 + 0,
+    zIndex: Math.max(5, Math.round(50 - absP * 16)),
+  };
+}
+
 export interface OrbitCarouselNode {
   slotKey: number;
   ringOffset: number;
@@ -207,14 +253,18 @@ export interface OrbitCarouselNode {
   rotateYDeg: number;
   scale: number;
   opacity: number;
+  brightness: number;
+  blurPx: number;
   zIndex: number;
   isFront: boolean;
 }
 
-const ORBIT_RING_OFFSETS: readonly number[] = [0, 1, 2, 3, -2, -1];
+// 5-node pentagonal orbit (0°, 72°, 144°, 216°, 288°) ensures front, flank (±72°), and
+// elevated rear-arc (±144°) cards have distinct X/Y coordinates so all 5 albums stay visible.
+const ORBIT_RING_OFFSETS: readonly number[] = [0, 1, 2, -2, -1];
 
 /**
- * Computes 3D elliptical orbital ring coordinates for up to 6 tracks centered on the active song.
+ * Computes elevated 3D elliptical orbital ring coordinates for 5 tracks centered on the active song.
  * Passing `orbitBiasDeg` (from live pointer drag) revolves every card continuously around the ring.
  */
 export function buildOrbitCarouselNodes(
@@ -261,13 +311,18 @@ export function buildOrbitCarouselNodes(
       title,
       artist,
       coverUrl,
-      xPercent: Math.round(sin * 74 * 100) / 100,
-      yPx: Math.round((frontWeight - 0.5) * 26 * 100) / 100,
-      zPx: Math.round((cos - 1) * 110 * 100) / 100,
-      rotateYDeg: Math.round(-sin * 42 * 100) / 100,
-      scale: Math.round((0.5 + frontWeight * 0.5) * 1000) / 1000,
-      opacity: Math.round((0.3 + frontWeight * 0.7) * 1000) / 1000,
-      zIndex: Math.round(10 + frontWeight * 30),
+      xPercent: Math.round(sin * 86 * 100) / 100 + 0,
+      yPx: Math.round((frontWeight - 0.62) * 48 * 100) / 100 + 0,
+      zPx: Math.round((cos - 1) * 135 * 100) / 100 + 0,
+      rotateYDeg: Math.round(-sin * 38 * 100) / 100 + 0,
+      scale: Math.round((0.52 + frontWeight * 0.48) * 1000) / 1000,
+      opacity: Math.round((0.42 + frontWeight * 0.58) * 1000) / 1000,
+      brightness: Math.round((0.56 + frontWeight * 0.44) * 100) / 100,
+      blurPx:
+        frontWeight < 0.32
+          ? Math.round((0.32 - frontWeight) * 3.2 * 100) / 100
+          : 0,
+      zIndex: Math.round(12 + frontWeight * 38),
       isFront: ringOffset === 0,
     };
   });

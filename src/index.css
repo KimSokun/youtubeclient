@@ -114,6 +114,11 @@
   will-change: transform;
 }
 
+.pulse-orbit-sweep {
+  animation: pulse-vinyl-spin 12s linear infinite;
+  will-change: transform;
+}
+
 .pulse-beat-aura {
   animation: pulse-beat-aura 1.45s ease-in-out infinite;
   will-change: transform, opacity;
@@ -125,6 +130,15 @@
 
 .pulse-lyric-line:hover {
   filter: none !important;
+}
+
+.pulse-orbit-wing {
+  filter: brightness(var(--orbit-brightness, 0.85)) blur(var(--orbit-blur, 0px));
+}
+
+.pulse-orbit-wing:hover,
+.pulse-orbit-wing:focus-visible {
+  filter: brightness(1.12) blur(0px);
 }
 
 .pulse-lyrics-scroll {
@@ -176,6 +190,7 @@
   .pulse-3d-float,
   .pulse-glass-float,
   .pulse-reel-spin,
+  .pulse-orbit-sweep,
   .pulse-beat-aura {
     animation: none !important;
   }

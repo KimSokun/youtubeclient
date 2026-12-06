@@ -20,6 +20,7 @@ import {
   buildCoverFlowSlots,
   buildOrbitCarouselNodes,
   clampRubberBandDrag,
+  computeCoverFlowPose,
   createWheelGestureState,
   findQueueCenter,
   resolvePointerSwipeTrackSwitch,
@@ -125,28 +126,37 @@ test("ARTWORK_STYLE_OPTIONS exposes all 11 unique artwork styles including cover
   assert.ok(ids.has("cassette_deck"));
 });
 
-test("buildOrbitCarouselNodes places active track in front and revolves smoothly on drag", () => {
+test("buildOrbitCarouselNodes separates all 5 pentagonal orbital cards in 3D depth and revolves on drag", () => {
   const queue = [
     { index: 0, title: "Track A", artist: "Artist", coverUrl: "u0", selected: false },
-    { index: 1, title: "Track B", artist: "Artist", coverUrl: "u1", selected: true },
-    { index: 2, title: "Track C", artist: "Artist", coverUrl: "u2", selected: false },
+    { index: 1, title: "Track B", artist: "Artist", coverUrl: "u1", selected: false },
+    { index: 2, title: "Track C", artist: "Artist", coverUrl: "u2", selected: true },
+    { index: 3, title: "Track D", artist: "Artist", coverUrl: "u3", selected: false },
+    { index: 4, title: "Track E", artist: "Artist", coverUrl: "u4", selected: false },
   ];
   const rest = buildOrbitCarouselNodes(queue, {
-    title: "Track B",
+    title: "Track C",
     artist: "Artist",
-    coverUrl: "hi-b",
+    coverUrl: "hi-c",
   });
-  assert.equal(rest.length, 6);
+  assert.equal(rest.length, 5);
   const front = rest[0]!;
-  assert.equal(front.title, "Track B");
+  const flankRight = rest[1]!;
+  const rearRight = rest[2]!;
+  assert.equal(front.title, "Track C");
   assert.equal(front.scale, 1);
-  assert.equal(front.zIndex, 40);
-  assert.equal(rest[3]!.scale, 0.5); // 180 deg back arc
+  assert.equal(front.blurPx, 0);
+  assert.equal(front.zIndex, 50);
+  // Rear card must sit elevated above front and at a distinct X so it is never hidden behind flank
+  assert.ok(rearRight.yPx < front.yPx);
+  assert.notEqual(rearRight.xPercent, flankRight.xPercent);
+  assert.ok(rearRight.blurPx > 0);
+  assert.ok(rearRight.brightness < front.brightness);
 
   const dragged = buildOrbitCarouselNodes(
     queue,
-    { title: "Track B", artist: "Artist", coverUrl: "hi-b" },
-    60,
+    { title: "Track C", artist: "Artist", coverUrl: "hi-c" },
+    72,
   );
   assert.notEqual(dragged[0]!.xPercent, 0);
 });
@@ -198,6 +208,18 @@ test("buildCoverFlowSlots centers active queue item with 2 tilted wings on each 
       [2, "Kiss Land", "u4"],
     ],
   );
+
+  // Continuous Cover Flow 3D pose check: center prominent, symmetric flanks, smooth swivel on drag
+  const c0 = computeCoverFlowPose(0);
+  const cLeft = computeCoverFlowPose(-1);
+  const cRight = computeCoverFlowPose(1);
+  const cFar = computeCoverFlowPose(2);
+  assert.equal(c0.scale, 1);
+  assert.equal(c0.rotateYDeg, 0);
+  assert.equal(c0.zIndex, 50);
+  assert.equal(cLeft.xPercent, -cRight.xPercent);
+  assert.equal(cLeft.rotateYDeg, -cRight.rotateYDeg);
+  assert.ok(cFar.blurPx > 0 && cFar.brightness < cRight.brightness);
 });
 
 test("artwork gesture helpers resolve horizontal swipe and wheel switching with inertia cooldown", () => {

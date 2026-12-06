@@ -58,6 +58,7 @@ import { useArtworkSwipeGesture } from "../hooks/useArtworkSwipeGesture";
 import {
   buildCoverFlowSlots,
   buildOrbitCarouselNodes,
+  computeCoverFlowPose,
 } from "../utils/artwork-gesture";
 
 interface LyricsOverlayProps {
@@ -305,80 +306,110 @@ const ArtworkShowcase = memo(
         artist: playback.artist,
         coverUrl: playback.cover_url,
       });
-
-      const wingTransform = (offset: -2 | -1 | 0 | 1 | 2): CSSProperties => {
-        switch (offset) {
-          case -2:
-            return {
-              transform: "translate3d(-72%, 2px, -160px) rotateY(46deg) scale(0.66)",
-              opacity: 0.56,
-              zIndex: 10,
-            };
-          case -1:
-            return {
-              transform: "translate3d(-44%, 1px, -85px) rotateY(36deg) scale(0.80)",
-              opacity: 0.86,
-              zIndex: 20,
-            };
-          case 1:
-            return {
-              transform: "translate3d(44%, 1px, -85px) rotateY(-36deg) scale(0.80)",
-              opacity: 0.86,
-              zIndex: 20,
-            };
-          case 2:
-            return {
-              transform: "translate3d(72%, 2px, -160px) rotateY(-46deg) scale(0.66)",
-              opacity: 0.56,
-              zIndex: 10,
-            };
-          default:
-            return {
-              transform: "translate3d(0%, 0px, 0px) rotateY(0deg) scale(1)",
-              opacity: 1,
-              zIndex: 30,
-            };
-        }
-      };
+      const dragSteps = -(
+        (swipe.isDragging ? swipe.dragOffsetX : swipe.switchNudgeX) / 115
+      );
 
       return (
         <div className="relative flex w-full flex-col items-center">
           <div
-            style={{ perspective: "1100px" }}
-            className="relative flex h-[min(235px,32vh)] w-full items-center justify-center"
+            style={{ perspective: "1180px" }}
+            className="relative flex h-[min(272px,36vh)] w-full items-center justify-center pb-7"
           >
+            {/* Subtle glossy dark horizon floor spotlight beneath the 3D shelf */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-[4%] bottom-0 h-14 rounded-full blur-xl opacity-80"
+              style={{
+                background: `radial-gradient(ellipse at center, ${palette.accent_glow} 0%, rgba(15,23,42,0.45) 55%, transparent 80%)`,
+              }}
+            />
+
             {slots.map((slot) => {
-              if (slot.offset === 0) {
+              const pose = computeCoverFlowPose(slot.offset - dragSteps);
+              const isCenter = slot.offset === 0;
+              const wrapperStyle = {
+                transform: `translate3d(${pose.xPercent}%, 0px, ${pose.zPx}px) rotateY(${pose.rotateYDeg}deg) scale(${pose.scale})`,
+                opacity: pose.opacity,
+                zIndex: pose.zIndex,
+                "--orbit-brightness": String(pose.brightness),
+                "--orbit-blur": `${pose.blurPx}px`,
+                transition: swipe.isDragging
+                  ? "none"
+                  : "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease, filter 260ms ease",
+              } as CSSProperties;
+
+              const reflectionEl = (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-[calc(100%+5px)] h-[32%] overflow-hidden rounded-2xl opacity-38"
+                  style={{
+                    maskImage:
+                      "linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, transparent 86%)",
+                    WebkitMaskImage:
+                      "linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, transparent 86%)",
+                  }}
+                >
+                  {slot.coverUrl ? (
+                    <img
+                      src={slot.coverUrl}
+                      alt=""
+                      draggable={false}
+                      className="h-full w-full object-cover blur-[2.5px] scale-y-[-1]"
+                    />
+                  ) : (
+                    <div className="h-full w-full bg-gradient-to-b from-white/15 to-transparent" />
+                  )}
+                </div>
+              );
+
+              if (isCenter) {
                 return (
                   <div
                     key="center"
-                    style={wingTransform(0)}
-                    className="relative aspect-square h-[min(220px,30vh)] w-[min(220px,30vh)] overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-white/45 shadow-[0_26px_75px_rgba(0,0,0,0.85)]"
+                    style={wrapperStyle}
+                    className="relative aspect-square h-[min(208px,28vh)] w-[min(208px,28vh)]"
                   >
-                    {slot.coverUrl ? (
-                      <img
-                        src={slot.coverUrl}
-                        alt={slot.title}
-                        draggable={false}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center">
-                        <Disc3 className="h-16 w-16 text-white/30" />
-                      </div>
-                    )}
                     <div
-                      className="pointer-events-none absolute inset-0"
                       style={{
-                        background:
-                          "linear-gradient(135deg, rgba(255,255,255,0.28) 0%, transparent 28%, transparent 74%, rgba(255,255,255,0.16) 100%)",
+                        boxShadow: `0 24px 68px rgba(0,0,0,0.88), 0 0 36px ${palette.accent_glow}, inset 0 1px 0 rgba(255,255,255,0.45)`,
                       }}
-                    />
+                      className="relative h-full w-full overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-white/55"
+                    >
+                      {slot.coverUrl ? (
+                        <img
+                          src={slot.coverUrl}
+                          alt={slot.title}
+                          draggable={false}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center">
+                          <Disc3 className="h-16 w-16 text-white/30" />
+                        </div>
+                      )}
+                      <div
+                        className="pointer-events-none absolute inset-0"
+                        style={{
+                          background:
+                            "linear-gradient(135deg, rgba(255,255,255,0.32) 0%, transparent 30%, transparent 74%, rgba(255,255,255,0.16) 100%)",
+                        }}
+                      />
+                    </div>
+                    {reflectionEl}
                   </div>
                 );
               }
 
               const fallbackDir = slot.offset < 0 ? "previous" : "next";
+              const slotTag =
+                slot.offset === 1
+                  ? "Next"
+                  : slot.offset === -1
+                    ? "Previous"
+                    : slot.offset > 1
+                      ? "Up Next"
+                      : "Earlier";
               const label = slot.title
                 ? `Play ${slot.title}${slot.artist ? ` — ${slot.artist}` : ""}`
                 : fallbackDir === "previous"
@@ -390,7 +421,7 @@ const ArtworkShowcase = memo(
                   key={slot.offset}
                   type="button"
                   aria-label={label}
-                  title={slot.title || label}
+                  title={slot.title ? `${slotTag}: ${slot.title}` : label}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (slot.queueIndex !== null) {
@@ -399,65 +430,108 @@ const ArtworkShowcase = memo(
                       swipe.triggerTrackSwitch(fallbackDir);
                     }
                   }}
-                  style={wingTransform(slot.offset)}
-                  className="absolute aspect-square h-[min(205px,28vh)] w-[min(205px,28vh)] overflow-hidden rounded-2xl border border-white/25 bg-zinc-900/90 shadow-[0_18px_50px_rgba(0,0,0,0.72)] transition-all duration-300 hover:brightness-115 active:scale-95 cursor-pointer"
+                  style={wrapperStyle}
+                  className="pulse-orbit-wing group/cfcard absolute aspect-square h-[min(198px,27vh)] w-[min(198px,27vh)] cursor-pointer active:scale-95"
                 >
-                  {slot.coverUrl ? (
-                    <img
-                      src={slot.coverUrl}
-                      alt={slot.title}
-                      draggable={false}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
+                  <div
+                    style={{
+                      boxShadow:
+                        "0 18px 50px rgba(0,0,0,0.78), inset 0 1px 0 rgba(255,255,255,0.34)",
+                    }}
+                    className="relative h-full w-full overflow-hidden rounded-2xl border border-white/28 bg-zinc-900/92"
+                  >
+                    {slot.coverUrl ? (
+                      <img
+                        src={slot.coverUrl}
+                        alt={slot.title}
+                        draggable={false}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div
+                        className="flex h-full w-full items-center justify-center"
+                        style={{
+                          background:
+                            "linear-gradient(145deg, rgba(255,255,255,0.12), rgba(14,14,22,0.88))",
+                        }}
+                      >
+                        <Disc3 className="h-9 w-9 text-white/22" />
+                      </div>
+                    )}
                     <div
-                      className="flex h-full w-full items-center justify-center"
+                      className="pointer-events-none absolute inset-0"
                       style={{
                         background:
-                          "linear-gradient(145deg, rgba(255,255,255,0.1), rgba(14,14,22,0.88))",
+                          slot.offset < 0
+                            ? "linear-gradient(90deg, rgba(0,0,0,0.44) 0%, transparent 62%, rgba(255,255,255,0.24) 100%)"
+                            : "linear-gradient(270deg, rgba(0,0,0,0.44) 0%, transparent 62%, rgba(255,255,255,0.24) 100%)",
                       }}
-                    >
-                      <Disc3 className="h-9 w-9 text-white/20" />
-                    </div>
-                  )}
-                  <div
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      background:
-                        slot.offset < 0
-                          ? "linear-gradient(90deg, rgba(0,0,0,0.42) 0%, transparent 65%, rgba(255,255,255,0.18) 100%)"
-                          : "linear-gradient(270deg, rgba(0,0,0,0.42) 0%, transparent 65%, rgba(255,255,255,0.18) 100%)",
-                    }}
-                  />
+                    />
+                    {slot.title ? (
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/88 via-black/55 to-transparent px-2.5 pb-2 pt-5 text-left opacity-0 group-hover/cfcard:opacity-100 group-focus-visible/cfcard:opacity-100 transition-opacity duration-200">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-white/70">
+                          {slotTag}
+                        </div>
+                        <div className="truncate text-xs font-semibold text-white">
+                          {slot.title}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                  {reflectionEl}
                 </button>
               );
             })}
           </div>
 
-          {/* Glossy studio floor reflection beneath Cover Flow */}
+          {/* Interactive 5-slot Cover Flow position pips */}
           <div
-            aria-hidden="true"
-            className="pointer-events-none relative -mt-2 h-8 w-[84%] overflow-hidden"
-            style={{
-              maskImage: "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, transparent 92%)",
-              WebkitMaskImage:
-                "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, transparent 92%)",
-            }}
+            aria-label="Cover Flow queue positions"
+            className="mt-0.5 flex items-center justify-center gap-1.5"
           >
-            <div
-              className="absolute inset-0 blur-md opacity-75"
-              style={{
-                background: `radial-gradient(ellipse at center top, ${palette.accent_glow} 0%, transparent 72%)`,
-              }}
-            />
-            {playback.cover_url ? (
-              <img
-                src={playback.cover_url}
-                alt=""
-                draggable={false}
-                className="mx-auto h-24 w-[min(210px,28vh)] object-cover opacity-32 blur-[4px] scale-y-[-1]"
-              />
-            ) : null}
+            {slots.map((slot) => {
+              const isCenter = slot.offset === 0;
+              const hasTrack = Boolean(slot.title);
+              return (
+                <button
+                  key={slot.offset}
+                  type="button"
+                  disabled={isCenter}
+                  aria-label={
+                    isCenter
+                      ? "Currently playing"
+                      : slot.title
+                        ? `Jump to ${slot.title}`
+                        : slot.offset < 0
+                          ? "Previous song"
+                          : "Next song"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isCenter) return;
+                    if (slot.queueIndex !== null) {
+                      onSelectQueueItem(slot.queueIndex);
+                    } else {
+                      swipe.triggerTrackSwitch(
+                        slot.offset < 0 ? "previous" : "next",
+                      );
+                    }
+                  }}
+                  style={
+                    isCenter
+                      ? { backgroundColor: palette.accent_color }
+                      : undefined
+                  }
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    isCenter
+                      ? "w-6 shadow-sm"
+                      : hasTrack
+                        ? "w-1.5 bg-white/45 hover:bg-white/85 cursor-pointer"
+                        : "w-1.5 bg-white/18 cursor-pointer"
+                  }`}
+                />
+              );
+            })}
           </div>
         </div>
       );
@@ -465,7 +539,7 @@ const ArtworkShowcase = memo(
 
     if (artworkStyle === "orbit_carousel") {
       const orbitBiasDeg = -(
-        (swipe.isDragging ? swipe.dragOffsetX : swipe.switchNudgeX) * 0.48
+        (swipe.isDragging ? swipe.dragOffsetX : swipe.switchNudgeX) * 0.62
       );
       const nodes = buildOrbitCarouselNodes(
         queueItems,
@@ -476,64 +550,100 @@ const ArtworkShowcase = memo(
         },
         orbitBiasDeg,
       );
+      const orderedPips = [-2, -1, 0, 1, 2] as const;
 
       return (
         <div className="relative flex w-full flex-col items-center">
           <div
-            style={{ perspective: "1150px" }}
-            className="relative flex h-[min(248px,34vh)] w-full items-center justify-center"
+            style={{ perspective: "1200px" }}
+            className="relative flex h-[min(272px,36vh)] w-full items-center justify-center"
           >
-            {/* Tilted orbital path ring behind cards */}
+            {/* Dual-layer luminous tilted 3D orbital track */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute h-[230px] w-[92%] rounded-full border border-white/18"
-              style={{
-                transform: "rotateX(75deg) translateZ(-45px)",
-                boxShadow: `0 0 34px ${palette.accent_glow}, inset 0 0 24px ${palette.accent_glow}`,
-              }}
-            />
+              className="pointer-events-none absolute flex items-center justify-center h-[240px] w-[96%]"
+              style={{ transform: "rotateX(76deg) translateY(22px) translateZ(-40px)" }}
+            >
+              <div
+                className="relative h-full w-full rounded-full border border-white/22"
+                style={{
+                  boxShadow: `0 0 38px ${palette.accent_glow}, inset 0 0 28px ${palette.accent_glow}`,
+                }}
+              >
+                <div
+                  style={{
+                    ...spinPlayState,
+                    background: `conic-gradient(from 0deg, transparent 0deg, ${palette.accent_color} 55deg, rgba(255,255,255,0.65) 75deg, transparent 120deg, transparent 360deg)`,
+                    maskImage:
+                      "radial-gradient(closest-side, transparent 94%, black 96%, black 100%)",
+                    WebkitMaskImage:
+                      "radial-gradient(closest-side, transparent 94%, black 96%, black 100%)",
+                  }}
+                  className="pulse-orbit-sweep absolute -inset-[2px] rounded-full opacity-75"
+                />
+              </div>
+              <div className="absolute h-[70%] w-[70%] rounded-full border border-white/12" />
+            </div>
 
             {nodes.map((node) => {
-              const cardStyle: CSSProperties = {
+              const cardStyle = {
                 transform: `translate3d(${node.xPercent}%, ${node.yPx}px, ${node.zPx}px) rotateY(${node.rotateYDeg}deg) scale(${node.scale})`,
                 opacity: node.opacity,
                 zIndex: node.zIndex,
+                "--orbit-brightness": String(node.brightness),
+                "--orbit-blur": `${node.blurPx}px`,
                 transition: swipe.isDragging
                   ? "none"
-                  : "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease",
-              };
+                  : "transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease, filter 260ms ease",
+              } as CSSProperties;
 
               if (node.isFront) {
                 return (
                   <div
                     key={node.slotKey}
                     style={cardStyle}
-                    className="relative aspect-square h-[min(198px,28vh)] w-[min(198px,28vh)] overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-white/50 shadow-[0_24px_70px_rgba(0,0,0,0.88)]"
+                    className="relative aspect-square h-[min(192px,27vh)] w-[min(192px,27vh)]"
                   >
-                    {node.coverUrl ? (
-                      <img
-                        src={node.coverUrl}
-                        alt={node.title}
-                        draggable={false}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center">
-                        <Disc3 className="h-16 w-16 text-white/30" />
-                      </div>
-                    )}
                     <div
-                      className="pointer-events-none absolute inset-0"
                       style={{
-                        background:
-                          "linear-gradient(135deg, rgba(255,255,255,0.3) 0%, transparent 34%, transparent 74%, rgba(255,255,255,0.14) 100%)",
+                        ...spinPlayState,
+                        boxShadow: `0 26px 70px rgba(0,0,0,0.88), 0 0 36px ${palette.accent_glow}`,
                       }}
-                    />
+                      className="pulse-glass-float relative h-full w-full overflow-hidden rounded-2xl bg-zinc-900 ring-1 ring-white/55"
+                    >
+                      {node.coverUrl ? (
+                        <img
+                          src={node.coverUrl}
+                          alt={node.title}
+                          draggable={false}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center">
+                          <Disc3 className="h-16 w-16 text-white/30" />
+                        </div>
+                      )}
+                      <div
+                        className="pointer-events-none absolute inset-0"
+                        style={{
+                          background:
+                            "linear-gradient(135deg, rgba(255,255,255,0.32) 0%, transparent 32%, transparent 72%, rgba(255,255,255,0.16) 100%)",
+                        }}
+                      />
+                    </div>
                   </div>
                 );
               }
 
               const fallbackDir = node.ringOffset < 0 ? "previous" : "next";
+              const slotTag =
+                node.ringOffset === 1
+                  ? "Next"
+                  : node.ringOffset === -1
+                    ? "Previous"
+                    : node.ringOffset > 1
+                      ? "Up Next"
+                      : "Earlier";
               const label = node.title
                 ? `Play ${node.title}${node.artist ? ` — ${node.artist}` : ""}`
                 : fallbackDir === "previous"
@@ -545,7 +655,7 @@ const ArtworkShowcase = memo(
                   key={node.slotKey}
                   type="button"
                   aria-label={label}
-                  title={node.title || label}
+                  title={node.title ? `${slotTag}: ${node.title}` : label}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (node.queueIndex !== null) {
@@ -555,7 +665,7 @@ const ArtworkShowcase = memo(
                     }
                   }}
                   style={cardStyle}
-                  className="absolute aspect-square h-[min(182px,25vh)] w-[min(182px,25vh)] overflow-hidden rounded-2xl border border-white/25 bg-zinc-900/90 shadow-[0_18px_50px_rgba(0,0,0,0.75)] hover:brightness-115 active:scale-95 cursor-pointer"
+                  className="pulse-orbit-wing group/orbitcard absolute aspect-square h-[min(176px,24vh)] w-[min(176px,24vh)] overflow-hidden rounded-2xl border border-white/28 bg-zinc-900/92 shadow-[0_18px_50px_rgba(0,0,0,0.78)] active:scale-95 cursor-pointer"
                 >
                   {node.coverUrl ? (
                     <img
@@ -575,7 +685,102 @@ const ArtworkShowcase = memo(
                       <Disc3 className="h-8 w-8 text-white/25" />
                     </div>
                   )}
+                  <div
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        node.ringOffset < 0
+                          ? "linear-gradient(90deg, rgba(0,0,0,0.44) 0%, transparent 62%, rgba(255,255,255,0.22) 100%)"
+                          : "linear-gradient(270deg, rgba(0,0,0,0.44) 0%, transparent 62%, rgba(255,255,255,0.22) 100%)",
+                    }}
+                  />
+                  {node.title ? (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/88 via-black/55 to-transparent px-2.5 pb-2 pt-5 text-left opacity-0 group-hover/orbitcard:opacity-100 group-focus-visible/orbitcard:opacity-100 transition-opacity duration-200">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/70">
+                        {slotTag}
+                      </div>
+                      <div className="truncate text-xs font-semibold text-white">
+                        {node.title}
+                      </div>
+                    </div>
+                  ) : null}
                 </button>
+              );
+            })}
+          </div>
+
+          {/* Glossy studio floor reflection beneath Orbit 3D */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none relative -mt-2 h-7 w-[82%] overflow-hidden"
+            style={{
+              maskImage:
+                "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, transparent 92%)",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, transparent 92%)",
+            }}
+          >
+            <div
+              className="absolute inset-0 blur-md opacity-75"
+              style={{
+                background: `radial-gradient(ellipse at center top, ${palette.accent_glow} 0%, transparent 72%)`,
+              }}
+            />
+            {playback.cover_url ? (
+              <img
+                src={playback.cover_url}
+                alt=""
+                draggable={false}
+                className="mx-auto h-20 w-[min(188px,26vh)] object-cover opacity-30 blur-[4px] scale-y-[-1]"
+              />
+            ) : null}
+          </div>
+
+          {/* Interactive 5-slot orbital position pips */}
+          <div
+            aria-label="Orbit queue positions"
+            className="mt-1 flex items-center justify-center gap-1.5"
+          >
+            {orderedPips.map((off) => {
+              const slotNode = nodes.find((n) => n.ringOffset === off);
+              const isCenter = off === 0;
+              const hasTrack = Boolean(slotNode?.title);
+              return (
+                <button
+                  key={off}
+                  type="button"
+                  disabled={isCenter}
+                  aria-label={
+                    isCenter
+                      ? "Currently playing"
+                      : slotNode?.title
+                        ? `Jump to ${slotNode.title}`
+                        : off < 0
+                          ? "Previous song"
+                          : "Next song"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isCenter) return;
+                    if (slotNode?.queueIndex != null) {
+                      onSelectQueueItem(slotNode.queueIndex);
+                    } else {
+                      swipe.triggerTrackSwitch(off < 0 ? "previous" : "next");
+                    }
+                  }}
+                  style={
+                    isCenter
+                      ? { backgroundColor: palette.accent_color }
+                      : undefined
+                  }
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    isCenter
+                      ? "w-6 shadow-sm"
+                      : hasTrack
+                        ? "w-1.5 bg-white/45 hover:bg-white/85 cursor-pointer"
+                        : "w-1.5 bg-white/18 cursor-pointer"
+                  }`}
+                />
               );
             })}
           </div>
@@ -916,7 +1121,9 @@ const ArtworkShowcase = memo(
               aria-label="Album artwork — drag or scroll left and right to switch songs"
               tabIndex={0}
               {...swipe.handlers}
-              style={isOrbit ? { touchAction: "pan-y" } : swipe.containerStyle}
+              style={
+                isCarouselStage ? { touchAction: "pan-y" } : swipe.containerStyle
+              }
               className="group relative w-full select-none rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-grab active:cursor-grabbing"
             >
               {renderArtworkVisual()}
@@ -939,9 +1146,9 @@ const ArtworkShowcase = memo(
                   e.stopPropagation();
                   swipe.triggerTrackSwitch("previous");
                 }}
-                className={`k2-glass-surface absolute top-1/2 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md hover:bg-black/80 active:scale-90 transition-all cursor-pointer ${
+                className={`k2-glass-surface absolute top-1/2 z-40 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md hover:bg-black/82 active:scale-90 transition-all cursor-pointer ${
                   isCarouselStage
-                    ? "left-0 opacity-85 hover:opacity-100"
+                    ? "-left-2 opacity-85 hover:opacity-100"
                     : "-left-4 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                 }`}
               >
@@ -956,9 +1163,9 @@ const ArtworkShowcase = memo(
                   e.stopPropagation();
                   swipe.triggerTrackSwitch("next");
                 }}
-                className={`k2-glass-surface absolute top-1/2 z-30 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md hover:bg-black/80 active:scale-90 transition-all cursor-pointer ${
+                className={`k2-glass-surface absolute top-1/2 z-40 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/22 bg-black/62 text-white shadow-lg backdrop-blur-md hover:bg-black/82 active:scale-90 transition-all cursor-pointer ${
                   isCarouselStage
-                    ? "right-0 opacity-85 hover:opacity-100"
+                    ? "-right-2 opacity-85 hover:opacity-100"
                     : "-right-4 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                 }`}
               >
