@@ -1226,6 +1226,7 @@ export function LyricsOverlay({
   const [loading, setLoading] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [translateError, setTranslateError] = useState<string | null>(null);
+  const [translateRetryTick, setTranslateRetryTick] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [liveMs, setLiveMs] = useState(() => getLivePositionMs());
   const [offsetMs, setOffsetMs] = useState(0);
@@ -1575,6 +1576,7 @@ export function LyricsOverlay({
     lyrics,
     config.lyrics.translation_enabled,
     config.lyrics.target_language,
+    translateRetryTick,
   ]);
 
   const effectiveMs = Math.max(0, liveMs + offsetMs);
@@ -2142,9 +2144,19 @@ export function LyricsOverlay({
                 </select>
               </div>
               {translateError ? (
-                <span role="alert" className="text-xs text-rose-300">
-                  {translateError}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span role="alert" className="text-xs text-rose-300">
+                    {translateError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTranslateRetryTick((n) => n + 1)}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/14 px-2.5 py-0.5 text-xs font-medium text-white hover:bg-white/24 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <RefreshCw aria-hidden="true" className="h-3 w-3" />
+                    <span>Retry</span>
+                  </button>
+                </div>
               ) : null}
             </div>
 

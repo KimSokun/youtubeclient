@@ -942,6 +942,15 @@ fn strip_bracketed_noise(input: &str, open: char, close: char) -> String {
             "prod.",
             "vietsub",
             "khmer sub",
+            "pinyin",
+            "歌詞",
+            "歌词",
+            "官方",
+            "高音質",
+            "高音质",
+            "完整版",
+            "純享",
+            "纯享",
         ]
         .iter()
         .any(|kw| lower.contains(kw));
